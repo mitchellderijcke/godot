@@ -1,5 +1,39 @@
 name: 🔗 GHA
-on: [push, pull_request, merge_group, workflow_dispatch]
+on:
+  # Pushes run only on long-lived branches; pull request branches get their run from `pull_request`,
+  # so a push to a pull request branch does not start a second, duplicate run.
+  push:
+    branches:
+      - "survival-*"
+  pull_request:
+  merge_group:
+  # Automatic runs build only Linux. The other platforms build only when selected here.
+  workflow_dispatch:
+    inputs:
+      all:
+        description: Build every platform
+        type: boolean
+        default: false
+      android:
+        description: Build Android
+        type: boolean
+        default: false
+      ios:
+        description: Build iOS
+        type: boolean
+        default: false
+      macos:
+        description: Build macOS
+        type: boolean
+        default: false
+      windows:
+        description: Build Windows
+        type: boolean
+        default: false
+      web:
+        description: Build Web
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}|${{ github.ref_name }}
@@ -13,12 +47,13 @@ jobs:
     name: 📊 Static checks
     uses: ./.github/workflows/static_checks.yml
 
-  # Second stage: Run all the builds and some of the tests.
+  # Second stage: Run the builds and some of the tests.
+  # Only Linux builds automatically; the other platforms build only on a manual run that selects them.
 
   android-build:
     name: 🤖 Android
     needs: static-checks
-    if: needs.static-checks.outputs.sources-changed == 'true' || github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' && (inputs.all || inputs.android)
     uses: ./.github/workflows/android_builds.yml
     secrets:
       SERVICE_ACCOUNT_KEY: ${{ secrets.SERVICE_ACCOUNT_KEY }}
@@ -26,7 +61,7 @@ jobs:
   ios-build:
     name: 🍏 iOS
     needs: static-checks
-    if: needs.static-checks.outputs.sources-changed == 'true' || github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' && (inputs.all || inputs.ios)
     uses: ./.github/workflows/ios_builds.yml
 
   linux-build:
@@ -40,17 +75,17 @@ jobs:
   macos-build:
     name: 🍎 macOS
     needs: static-checks
-    if: needs.static-checks.outputs.sources-changed == 'true' || github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' && (inputs.all || inputs.macos)
     uses: ./.github/workflows/macos_builds.yml
 
   windows-build:
     name: 🏁 Windows
     needs: static-checks
-    if: needs.static-checks.outputs.sources-changed == 'true' || github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' && (inputs.all || inputs.windows)
     uses: ./.github/workflows/windows_builds.yml
 
   web-build:
     name: 🌐 Web
     needs: static-checks
-    if: needs.static-checks.outputs.sources-changed == 'true' || github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' && (inputs.all || inputs.web)
     uses: ./.github/workflows/web_builds.yml
