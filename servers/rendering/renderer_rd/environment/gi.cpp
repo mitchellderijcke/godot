@@ -1941,6 +1941,8 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 			lights[idx].energy = RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_INDIRECT_ENERGY);
 			if (RendererSceneRenderRD::get_singleton()->is_using_physical_light_units()) {
 				lights[idx].energy *= RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_INTENSITY);
+				// Lambertian diffuse 1 / PI. Non-physical units skip both this and the matching PI that LightStorage multiplies in for the forward renderer.
+				lights[idx].energy *= 1.0 / Math::PI;
 			}
 
 			if (p_render_data->camera_attributes.is_valid()) {
@@ -2004,11 +2006,16 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 				// Convert from Luminous Power to Luminous Intensity
 				if (lights[idx].type == RSE::LIGHT_OMNI) {
 					lights[idx].energy *= 1.0 / (Math::PI * 4.0);
+				} else if (lights[idx].type == RSE::LIGHT_AREA) {
+					lights[idx].energy *= 1.0 / (Math::PI * 2.0);
 				} else if (lights[idx].type == RSE::LIGHT_SPOT) {
 					// Spot Lights are not physically accurate, Luminous Intensity should change in relation to the cone angle.
 					// We make this assumption to keep them easy to control.
 					lights[idx].energy *= 1.0 / Math::PI;
 				}
+
+				// Lambertian diffuse 1 / PI. Non-physical units skip both this and the matching PI that LightStorage multiplies in for the forward renderer.
+				lights[idx].energy *= 1.0 / Math::PI;
 			}
 
 			if (p_render_data->camera_attributes.is_valid()) {
@@ -2495,11 +2502,16 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
 					// Convert from Luminous Power to Luminous Intensity
 					if (lights[idx].type == RSE::LIGHT_OMNI) {
 						lights[idx].energy *= 1.0 / (Math::PI * 4.0);
+					} else if (lights[idx].type == RSE::LIGHT_AREA) {
+						lights[idx].energy *= 1.0 / (Math::PI * 2.0);
 					} else if (lights[idx].type == RSE::LIGHT_SPOT) {
 						// Spot Lights are not physically accurate, Luminous Intensity should change in relation to the cone angle.
 						// We make this assumption to keep them easy to control.
 						lights[idx].energy *= 1.0 / Math::PI;
 					}
+
+					// Lambertian diffuse 1 / PI. Non-physical units skip both this and the matching PI that LightStorage multiplies in for the forward renderer.
+					lights[idx].energy *= 1.0 / Math::PI;
 				}
 
 				if (p_render_data->camera_attributes.is_valid()) {
@@ -3005,6 +3017,9 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 						// We make this assumption to keep them easy to control.
 						l.energy *= 1.0 / Math::PI;
 					}
+
+					// Lambertian diffuse 1 / PI. Non-physical units skip both this and the matching PI that LightStorage multiplies in for the forward renderer.
+					l.energy *= 1.0 / Math::PI;
 				}
 
 				l.radius = to_cell.basis.xform(Vector3(RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_RANGE), 0, 0)).length();

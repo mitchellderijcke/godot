@@ -325,6 +325,8 @@ void main() {
 		ivec3 prev_pos = ivec3(pos.x, pos.y * SH_SIZE + i, int(params.history_index));
 		ivec2 average_pos = prev_pos.xy;
 
+		// Scale by 4 instead of 4 * PI, so the stored projection is divided by PI. The ambient texture below
+		// expects this, and it leaves the 16-bit history more headroom. MODE_STORE multiplies PI back in.
 		vec4 value = vec4(sh_accum[probe_index].c[i * 3 + 0], sh_accum[probe_index].c[i * 3 + 1], sh_accum[probe_index].c[i * 3 + 2], 1.0) * 4.0 / float(params.ray_count);
 
 		ivec4 ivalue = clamp(ivec4(value * float(1 << HISTORY_BITS)), -32768, 32767); //clamp to 16 bits, so higher values don't break average
@@ -357,8 +359,10 @@ void main() {
 	ivec2 oct_pos = (pos / OCT_SIZE) * (OCT_SIZE + 2) + ivec2(1);
 	ivec2 local_pos = pos % OCT_SIZE;
 
-	//compute the octahedral normal for this texel
-	vec3 normal = octahedron_encode(vec2(local_pos) / float(OCT_SIZE));
+	// Compute the octahedral normal at this texel's center. Readers map the full
+	// [0, 1] octahedral range onto the OCT_SIZE texels, and the border copies below
+	// mirror around the center, both of which assume texel centers.
+	vec3 normal = octahedron_encode((vec2(local_pos) + 0.5) / float(OCT_SIZE));
 
 	// read the spherical harmonic
 
@@ -419,7 +423,8 @@ void main() {
 
 		vec4 sh = (vec4(average) / float(params.history_size)) / float(1 << HISTORY_BITS);
 
-		vec3 m = sh.rgb * c[i] * 4.0;
+		// MODE_PROCESS stores the SH projection divided by PI, so multiply PI back in.
+		vec3 m = sh.rgb * c[i] * PI;
 
 		irradiance += m * l_mult[i];
 		radiance += m;
