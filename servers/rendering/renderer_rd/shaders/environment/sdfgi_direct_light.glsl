@@ -315,6 +315,9 @@ void main() {
 	vec3 pos_to_uvw = 1.0 / params.grid_size;
 	vec3 uvw_ofs = pos_to_uvw * 0.5;
 
+	// Lighting is computed in world space. The cascade scales Y by y_mult, which only the trace below uses.
+	vec3 world_position = position * vec3(1.0, 1.0 / params.y_mult, 1.0);
+
 	for (uint i = 0; i < params.light_count; i++) {
 		float attenuation = 1.0;
 		vec3 direction;
@@ -326,18 +329,16 @@ void main() {
 				direction = -lights.data[i].direction;
 			} break;
 			case LIGHT_TYPE_OMNI: {
-				vec3 rel_vec = lights.data[i].position - position;
+				vec3 rel_vec = lights.data[i].position - world_position;
 				direction = normalize(rel_vec);
 				light_distance = length(rel_vec);
-				rel_vec.y /= params.y_mult;
 				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
 
 			} break;
 			case LIGHT_TYPE_SPOT: {
-				vec3 rel_vec = lights.data[i].position - position;
+				vec3 rel_vec = lights.data[i].position - world_position;
 				direction = normalize(rel_vec);
 				light_distance = length(rel_vec);
-				rel_vec.y /= params.y_mult;
 				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
 
 				float cos_spot_angle = lights.data[i].cos_spot_angle;
@@ -358,10 +359,10 @@ void main() {
 				if (dot(area_width, area_width) < EPSILON || dot(area_height, area_height) < EPSILON) {
 					continue; // area is 0
 				}
-				if (dot(lights.data[i].direction, position - lights.data[i].position) <= 0) {
+				if (dot(lights.data[i].direction, world_position - lights.data[i].position) <= 0) {
 					continue; // position is behind light
 				}
-				compute_area_light(i, position, attenuation, direction, light_distance, texture_color);
+				compute_area_light(i, world_position, attenuation, direction, light_distance, texture_color);
 			} break;
 		}
 
@@ -371,13 +372,17 @@ void main() {
 
 		bool hit = false;
 
+		// Trace in cascade space.
 		vec3 ray_pos = position;
-		vec3 ray_dir = direction;
+		vec3 ray_dir = direction * vec3(1.0, params.y_mult, 1.0);
+		float ray_length = length(ray_dir);
+		light_distance *= ray_length;
+		ray_dir /= ray_length;
 		vec3 inv_dir = 1.0 / ray_dir;
 
 		//this is how to properly bias outgoing rays
 		float cell_size = 1.0 / cascades.data[params.cascade].to_cell;
-		ray_pos += sign(direction) * cell_size * 0.48; // go almost to the box edge but remain inside
+		ray_pos += sign(ray_dir) * cell_size * 0.48; // go almost to the box edge but remain inside
 		ray_pos += ray_dir * 0.4 * cell_size; //apply a small bias from there
 
 		for (uint j = params.cascade; j < params.max_cascades; j++) {
