@@ -325,6 +325,8 @@ void main() {
 		ivec3 prev_pos = ivec3(pos.x, pos.y * SH_SIZE + i, int(params.history_index));
 		ivec2 average_pos = prev_pos.xy;
 
+		// Scale by 4 instead of 4 * PI, so the stored projection is divided by PI. The ambient texture below
+		// expects this, and it leaves the 16-bit history more headroom. MODE_STORE multiplies PI back in.
 		vec4 value = vec4(sh_accum[probe_index].c[i * 3 + 0], sh_accum[probe_index].c[i * 3 + 1], sh_accum[probe_index].c[i * 3 + 2], 1.0) * 4.0 / float(params.ray_count);
 
 		ivec4 ivalue = clamp(ivec4(value * float(1 << HISTORY_BITS)), -32768, 32767); //clamp to 16 bits, so higher values don't break average
@@ -419,7 +421,8 @@ void main() {
 
 		vec4 sh = (vec4(average) / float(params.history_size)) / float(1 << HISTORY_BITS);
 
-		vec3 m = sh.rgb * c[i] * 4.0;
+		// MODE_PROCESS stores the SH projection divided by PI, so multiply PI back in.
+		vec3 m = sh.rgb * c[i] * PI;
 
 		irradiance += m * l_mult[i];
 		radiance += m;
