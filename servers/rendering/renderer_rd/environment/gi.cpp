@@ -1926,9 +1926,7 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 				continue;
 			}
 
-			Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z);
-			dir.y *= y_mult;
-			dir.normalize();
+			Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z).normalized();
 			lights[idx].direction[0] = dir.x;
 			lights[idx].direction[1] = dir.y;
 			lights[idx].direction[2] = dir.z;
@@ -1955,8 +1953,8 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 		}
 
 		AABB cascade_aabb;
-		cascade_aabb.position = Vector3((Vector3i(1, 1, 1) * -int32_t(cascade_size >> 1) + cascade.position)) * cascade.cell_size;
-		cascade_aabb.size = Vector3(1, 1, 1) * cascade_size * cascade.cell_size;
+		cascade_aabb.position = Vector3((Vector3i(1, 1, 1) * -int32_t(cascade_size >> 1) + cascade.position)) * cascade.cell_size * Vector3(1, 1.0 / y_mult, 1);
+		cascade_aabb.size = Vector3(1, 1, 1) * cascade_size * cascade.cell_size * Vector3(1, 1.0 / y_mult, 1);
 
 		for (uint32_t j = 0; j < p_render_data->sdfgi_update_data->positional_light_count; j++) {
 			if (idx == SDFGI::MAX_DYNAMIC_LIGHTS) {
@@ -1979,16 +1977,12 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 				continue;
 			}
 
-			Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z);
+			Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z).normalized();
 			Vector2 area_size = RSG::light_storage->light_area_get_size(light);
-			//faster to not do this here
-			//dir.y *= y_mult;
-			//dir.normalize();
 			lights[idx].direction[0] = dir.x;
 			lights[idx].direction[1] = dir.y;
 			lights[idx].direction[2] = dir.z;
 			Vector3 pos = light_transform.origin;
-			pos.y *= y_mult;
 			lights[idx].position[0] = pos.x;
 			lights[idx].position[1] = pos.y;
 			lights[idx].position[2] = pos.z;
@@ -2447,8 +2441,8 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
 		{ //fill light buffer
 
 			AABB cascade_aabb;
-			cascade_aabb.position = Vector3((Vector3i(1, 1, 1) * -int32_t(cascade_size >> 1) + cc.position)) * cc.cell_size;
-			cascade_aabb.size = Vector3(1, 1, 1) * cascade_size * cc.cell_size;
+			cascade_aabb.position = Vector3((Vector3i(1, 1, 1) * -int32_t(cascade_size >> 1) + cc.position)) * cc.cell_size * Vector3(1, 1.0 / y_mult, 1);
+			cascade_aabb.size = Vector3(1, 1, 1) * cascade_size * cc.cell_size * Vector3(1, 1.0 / y_mult, 1);
 
 			int idx = 0;
 
@@ -2475,17 +2469,12 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
 
 				lights[idx].type = RSG::light_storage->light_get_type(light);
 
-				Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z);
+				Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z).normalized();
 				Vector2 area_size = RSG::light_storage->light_area_get_size(light);
-				if (lights[idx].type == RSE::LIGHT_DIRECTIONAL) {
-					dir.y *= y_mult; //only makes sense for directional
-					dir.normalize();
-				}
 				lights[idx].direction[0] = dir.x;
 				lights[idx].direction[1] = dir.y;
 				lights[idx].direction[2] = dir.z;
 				Vector3 pos = light_transform.origin;
-				pos.y *= y_mult;
 				lights[idx].position[0] = pos.x;
 				lights[idx].position[1] = pos.y;
 				lights[idx].position[2] = pos.z;

@@ -191,8 +191,10 @@ vec3 reconstruct_position(ivec2 screen_pos) {
 	}
 }
 
+// The normals are in world space. The positions are in cascade space, where Y is scaled by y_mult.
 void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal, vec3 cam_specular_normal, float roughness, out vec3 diffuse_light, out vec3 specular_light) {
-	cascade_pos += cam_normal * sdfgi.normal_bias;
+	vec3 world_scale = vec3(1.0, 1.0 / sdfgi.y_mult, 1.0);
+	cascade_pos += normalize(cam_normal / world_scale) * sdfgi.normal_bias;
 
 	vec3 base_pos = floor(cascade_pos);
 	//cascade_pos += mix(vec3(0.0),vec3(0.01),lessThan(abs(cascade_pos-base_pos),vec3(0.01))) * cam_normal;
@@ -223,7 +225,7 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 
 		vec3 probe_pos = vec3(probe_posi);
 		vec3 probe_to_pos = cascade_pos - probe_pos;
-		vec3 probe_dir = normalize(-probe_to_pos);
+		vec3 probe_dir = normalize(-probe_to_pos * world_scale);
 
 		vec3 trilinear = vec3(1.0) - abs(probe_to_pos);
 		float weight = trilinear.x * trilinear.y * trilinear.z * max(0.005, dot(cam_normal, probe_dir));
@@ -287,9 +289,8 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 
 void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, out vec4 ambient_light, out vec4 reflection_light) {
 	//make vertex orientation the world one, but still align to camera
+	//the vertex goes to cascade space, where Y is scaled by y_mult, while the normal and reflection stay in world space
 	vertex.y *= sdfgi.y_mult;
-	normal.y *= sdfgi.y_mult;
-	reflection.y *= sdfgi.y_mult;
 
 	//renormalize
 	normal = normalize(normal);
@@ -388,7 +389,8 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 
 			float max_distance = radius_sizes[sdfgi.max_cascades - 1];
 			vec3 ray_pos = cam_pos;
-			vec3 ray_dir = reflection;
+			vec3 ray_dir = normalize(reflection * vec3(1.0, sdfgi.y_mult, 1.0));
+			vec3 bias_normal = normalize(cam_normal * vec3(1.0, sdfgi.y_mult, 1.0));
 
 			{
 				float prev_radius = cascade > 0 ? radius_sizes[cascade - 1] : 0.0;
@@ -396,7 +398,7 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 				float bias = (1.0 + base_blend) * 1.1;
 				vec3 abs_ray_dir = abs(ray_dir);
 				//ray_pos += ray_dir * (bias / sdfgi.cascades[cascade].to_cell); //bias to avoid self occlusion
-				ray_pos += (ray_dir * 1.0 / max(abs_ray_dir.x, max(abs_ray_dir.y, abs_ray_dir.z)) + cam_normal * 1.4) * bias / sdfgi.cascades[cascade].to_cell;
+				ray_pos += (ray_dir * 1.0 / max(abs_ray_dir.x, max(abs_ray_dir.y, abs_ray_dir.z)) + bias_normal * 1.4) * bias / sdfgi.cascades[cascade].to_cell;
 			}
 			float softness = 0.2 + min(1.0, roughness * 5.0) * 4.0; //approximation to roughness so it does not seem like a hard fade
 			uint i = 0;

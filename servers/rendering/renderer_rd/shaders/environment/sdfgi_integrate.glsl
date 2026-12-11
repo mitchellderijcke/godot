@@ -86,12 +86,15 @@ params;
 const float PI = 3.14159265f;
 const float GOLDEN_ANGLE = PI * (3.0 - sqrt(5.0));
 
-vec3 vogel_hemisphere(uint p_index, uint p_count, float p_offset) {
-	float r = sqrt(float(p_index) + 0.5f) / sqrt(float(p_count));
+// Fibonacci sphere: spreads the rays uniformly over the sphere. The rays are accumulated with equal
+// weights, so each must cover the same solid angle: Z (the cosine of the polar angle) is uniformly
+// distributed. Any evenly strided subset, such as the rays of one history frame, also covers the
+// whole sphere.
+vec3 fibonacci_sphere(uint p_index, uint p_count, float p_offset) {
+	float z = 1.0 - (2.0 * float(p_index) + 1.0) / float(p_count);
+	float r = sqrt(max(0.0, 1.0 - z * z));
 	float theta = float(p_index) * GOLDEN_ANGLE + p_offset;
-	float y = cos(r * PI * 0.5);
-	float l = sin(r * PI * 0.5);
-	return vec3(l * cos(theta), l * sin(theta), y * (float(p_index & 1) * 2.0 - 1.0));
+	return vec3(r * cos(theta), r * sin(theta), z);
 }
 
 uvec3 hash3(uvec3 x) {
@@ -181,26 +184,27 @@ void main() {
 	uvec3 h3 = hash3(uvec3(params.world_offset + probe_cell));
 	float offset = hashf3(vec3(h3 & uvec3(0xFFFFF)));
 
-	//for a more homogeneous hemisphere, alternate based on history frames
+	//for a more homogeneous sphere, alternate based on history frames
 	uint ray_offset = params.history_index;
 	uint ray_mult = params.history_size;
 	uint ray_total = ray_mult * params.ray_count;
 
 	for (uint i = 0; i < params.ray_count; i++) {
-		vec3 ray_dir = vogel_hemisphere(ray_offset + i * ray_mult, ray_total, offset);
-		ray_dir.y *= params.y_mult;
-		ray_dir = normalize(ray_dir);
+		// The rays are uniform in world space, which the spherical harmonics and the sky use. Only the
+		// trace runs in cascade space, where Y is scaled by y_mult.
+		vec3 ray_dir = fibonacci_sphere(ray_offset + i * ray_mult, ray_total, offset);
+		vec3 trace_dir = normalize(ray_dir * vec3(1.0, params.y_mult, 1.0));
 
 		//needs to be visible
 		vec3 ray_pos = probe_pos;
-		vec3 inv_dir = 1.0 / ray_dir;
+		vec3 inv_dir = 1.0 / trace_dir;
 
 		bool hit = false;
 		uint hit_cascade;
 
 		float bias = params.ray_bias;
-		vec3 abs_ray_dir = abs(ray_dir);
-		ray_pos += ray_dir * 1.0 / max(abs_ray_dir.x, max(abs_ray_dir.y, abs_ray_dir.z)) * bias / cascades.data[params.cascade].to_cell;
+		vec3 abs_trace_dir = abs(trace_dir);
+		ray_pos += trace_dir * 1.0 / max(abs_trace_dir.x, max(abs_trace_dir.y, abs_trace_dir.z)) * bias / cascades.data[params.cascade].to_cell;
 		vec3 uvw;
 
 		for (uint j = params.cascade; j < params.max_cascades; j++) {
@@ -222,7 +226,7 @@ void main() {
 
 			while (advance < max_advance) {
 				//read how much to advance from SDF
-				uvw = (pos + ray_dir * advance) * pos_to_uvw;
+				uvw = (pos + trace_dir * advance) * pos_to_uvw;
 
 				float distance = texture(sampler3D(sdf_cascades[j], linear_sampler), uvw).r * 255.0 - 1.0;
 				if (distance < 0.05) {
@@ -240,7 +244,7 @@ void main() {
 			}
 
 			//change ray origin to collision with bounds
-			pos += ray_dir * max_advance;
+			pos += trace_dir * max_advance;
 			pos /= cascades.data[j].to_cell;
 			pos += cascades.data[j].offset;
 			ray_pos = pos;
@@ -252,9 +256,10 @@ void main() {
 			for (uint j = params.cascade; j < params.max_cascades; j++) {
 				if (j == hit_cascade) {
 					const float EPSILON = 0.001;
+					// The SDF gradient is in cascade space; scaling its Y by y_mult gives the world normal.
 					vec3 hit_normal = normalize(vec3(
 							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(EPSILON, 0.0, 0.0)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(EPSILON, 0.0, 0.0)).r,
-							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(0.0, EPSILON, 0.0)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(0.0, EPSILON, 0.0)).r,
+							(texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(0.0, EPSILON, 0.0)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(0.0, EPSILON, 0.0)).r) * params.y_mult,
 							texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw + vec3(0.0, 0.0, EPSILON)).r - texture(sampler3D(sdf_cascades[hit_cascade], linear_sampler), uvw - vec3(0.0, 0.0, EPSILON)).r));
 
 					vec3 hit_light = texture(sampler3D(light_cascades[hit_cascade], linear_sampler), uvw).rgb;
