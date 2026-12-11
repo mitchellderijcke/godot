@@ -16,6 +16,63 @@
 				Returns the [RID] of the camera attributes object in the [RenderingServer] being used to render this viewport.
 			</description>
 		</method>
+		<method name="get_directional_shadow_atlas_texture" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the [RID] of the [RenderingDevice] depth texture holding the directional shadow atlas, which every directional light's shadow splits are rendered into. Returns an empty [RID] if no directional shadows have been rendered this frame, for example in [constant CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_OPAQUE] callbacks or when no directional light casts shadows.
+				To add shadow casters in an [constant CompositorEffect.EFFECT_CALLBACK_TYPE_POST_SHADOWS] callback, get a framebuffer for this texture with [method FramebufferCacheRD.get_cache_multipass], begin a draw list on it with [constant RenderingDevice.DRAW_DEFAULT_ALL] so the depth of the built-in casters is kept, and pass the rectangle from [method get_directional_shadow_split_rect] as its region. Shadows use reversed Z, so draw with [constant RenderingDevice.COMPARE_OP_GREATER_OR_EQUAL] as the depth comparison.
+				[b]Note:[/b] The texture is owned by the renderer: do not free it, and do not keep it across frames, as it is replaced when the atlas is resized.
+			</description>
+		</method>
+		<method name="get_directional_shadow_light" qualifiers="const">
+			<return type="RID" />
+			<param index="0" name="light" type="int" />
+			<description>
+				Returns the [RID] of the light (as returned by [method VisualInstance3D.get_base] on a [DirectionalLight3D]) whose shadow was rendered into the directional shadow atlas at index [param light], between [code]0[/code] and [method get_directional_shadow_light_count] minus one.
+			</description>
+		</method>
+		<method name="get_directional_shadow_light_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of directional lights whose shadows have been rendered into the directional shadow atlas this frame. This is [code]0[/code] before the shadows are rendered, that is in [constant CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_OPAQUE] callbacks.
+			</description>
+		</method>
+		<method name="get_directional_shadow_split_count" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="light" type="int" />
+			<description>
+				Returns the number of shadow splits rendered this frame for the directional light at index [param light]: [code]1[/code], [code]2[/code] or [code]4[/code] depending on its [member DirectionalLight3D.directional_shadow_mode].
+			</description>
+		</method>
+		<method name="get_directional_shadow_split_projection" qualifiers="const">
+			<return type="Projection" />
+			<param index="0" name="light" type="int" />
+			<param index="1" name="split" type="int" />
+			<description>
+				Returns the projection used to render the shadow split [param split] of the directional light at index [param light]. Like [method RenderSceneData.get_cam_projection], it already includes the conversion to the [RenderingDevice] clip space with reversed Z, so a vertex in world space is projected into the split with:
+				[codeblock]
+				var clip_from_world = render_data.get_directional_shadow_split_projection(light, split) * Projection(render_data.get_directional_shadow_split_transform(light, split).affine_inverse())
+				[/codeblock]
+				Unlike [method RenderSceneData.get_cam_projection], it does not flip Y, so triangles have the opposite winding: front faces of the camera's view are back faces here.
+				[b]Note:[/b] The projection only covers the depth range around the camera's view that the split needs, so a caster between the light and that range would be clipped. When [member DirectionalLight3D.directional_shadow_pancake_size] is greater than [code]0[/code], the built-in casters avoid this by clamping their depth to just inside the near plane ([code]z = min(z, 0.9999 * w)[/code] in clip space); custom casters can do the same.
+			</description>
+		</method>
+		<method name="get_directional_shadow_split_rect" qualifiers="const">
+			<return type="Rect2i" />
+			<param index="0" name="light" type="int" />
+			<param index="1" name="split" type="int" />
+			<description>
+				Returns the rectangle, in pixels, of the directional shadow atlas that the shadow split [param split] of the directional light at index [param light] has been rendered into this frame.
+			</description>
+		</method>
+		<method name="get_directional_shadow_split_transform" qualifiers="const">
+			<return type="Transform3D" />
+			<param index="0" name="light" type="int" />
+			<param index="1" name="split" type="int" />
+			<description>
+				Returns the transform of the camera used to render the shadow split [param split] of the directional light at index [param light]. Its inverse is the view matrix of the split, see [method get_directional_shadow_split_projection].
+			</description>
+		</method>
 		<method name="get_environment" qualifiers="const">
 			<return type="RID" />
 			<description>

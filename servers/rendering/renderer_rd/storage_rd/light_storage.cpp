@@ -2775,8 +2775,10 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 	directional_shadow.use_16_bits = p_16_bits;
 
 	if (directional_shadow.depth.is_valid()) {
+		// Freeing the texture also frees the framebuffer that depends on it.
 		RD::get_singleton()->free_rid(directional_shadow.depth);
 		directional_shadow.depth = RID();
+		directional_shadow.fb = RID();
 		RendererSceneRenderRD::get_singleton()->base_uniforms_changed();
 	}
 }

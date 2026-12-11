@@ -118,6 +118,14 @@ void RenderDataExtension::_bind_methods() {
 	GDVIRTUAL_BIND(_get_render_scene_data)
 	GDVIRTUAL_BIND(_get_environment)
 	GDVIRTUAL_BIND(_get_camera_attributes)
+
+	GDVIRTUAL_BIND(_get_directional_shadow_atlas_texture)
+	GDVIRTUAL_BIND(_get_directional_shadow_light_count)
+	GDVIRTUAL_BIND(_get_directional_shadow_light, "light")
+	GDVIRTUAL_BIND(_get_directional_shadow_split_count, "light")
+	GDVIRTUAL_BIND(_get_directional_shadow_split_rect, "light", "split")
+	GDVIRTUAL_BIND(_get_directional_shadow_split_projection, "light", "split")
+	GDVIRTUAL_BIND(_get_directional_shadow_split_transform, "light", "split")
 }
 
 Ref<RenderSceneBuffers> RenderDataExtension::get_render_scene_buffers() const {
@@ -141,5 +149,47 @@ RID RenderDataExtension::get_environment() const {
 RID RenderDataExtension::get_camera_attributes() const {
 	RID ret;
 	GDVIRTUAL_CALL(_get_camera_attributes, ret);
+	return ret;
+}
+
+RID RenderDataExtension::get_directional_shadow_atlas_texture() const {
+	RID ret;
+	GDVIRTUAL_CALL(_get_directional_shadow_atlas_texture, ret);
+	return ret;
+}
+
+int RenderDataExtension::get_directional_shadow_light_count() const {
+	int ret = 0;
+	GDVIRTUAL_CALL(_get_directional_shadow_light_count, ret);
+	return ret;
+}
+
+RID RenderDataExtension::get_directional_shadow_light(int p_light) const {
+	RID ret;
+	GDVIRTUAL_CALL(_get_directional_shadow_light, p_light, ret);
+	return ret;
+}
+
+int RenderDataExtension::get_directional_shadow_split_count(int p_light) const {
+	int ret = 0;
+	GDVIRTUAL_CALL(_get_directional_shadow_split_count, p_light, ret);
+	return ret;
+}
+
+Rect2i RenderDataExtension::get_directional_shadow_split_rect(int p_light, int p_split) const {
+	Rect2i ret;
+	GDVIRTUAL_CALL(_get_directional_shadow_split_rect, p_light, p_split, ret);
+	return ret;
+}
+
+Projection RenderDataExtension::get_directional_shadow_split_projection(int p_light, int p_split) const {
+	Projection ret;
+	GDVIRTUAL_CALL(_get_directional_shadow_split_projection, p_light, p_split, ret);
+	return ret;
+}
+
+Transform3D RenderDataExtension::get_directional_shadow_split_transform(int p_light, int p_split) const {
+	Transform3D ret;
+	GDVIRTUAL_CALL(_get_directional_shadow_split_transform, p_light, p_split, ret);
 	return ret;
 }

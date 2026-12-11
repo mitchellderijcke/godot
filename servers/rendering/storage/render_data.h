@@ -46,4 +46,12 @@ public:
 
 	virtual RID get_environment() const = 0;
 	virtual RID get_camera_attributes() const = 0;
+
+	virtual RID get_directional_shadow_atlas_texture() const = 0;
+	virtual int get_directional_shadow_light_count() const = 0;
+	virtual RID get_directional_shadow_light(int p_light) const = 0;
+	virtual int get_directional_shadow_split_count(int p_light) const = 0;
+	virtual Rect2i get_directional_shadow_split_rect(int p_light, int p_split) const = 0;
+	virtual Projection get_directional_shadow_split_projection(int p_light, int p_split) const = 0;
+	virtual Transform3D get_directional_shadow_split_transform(int p_light, int p_split) const = 0;
 };

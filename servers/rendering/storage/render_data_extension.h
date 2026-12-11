@@ -96,8 +96,24 @@ protected:
 	virtual RID get_environment() const override;
 	virtual RID get_camera_attributes() const override;
 
+	virtual RID get_directional_shadow_atlas_texture() const override;
+	virtual int get_directional_shadow_light_count() const override;
+	virtual RID get_directional_shadow_light(int p_light) const override;
+	virtual int get_directional_shadow_split_count(int p_light) const override;
+	virtual Rect2i get_directional_shadow_split_rect(int p_light, int p_split) const override;
+	virtual Projection get_directional_shadow_split_projection(int p_light, int p_split) const override;
+	virtual Transform3D get_directional_shadow_split_transform(int p_light, int p_split) const override;
+
 	GDVIRTUAL0RC(Ref<RenderSceneBuffers>, _get_render_scene_buffers)
 	GDVIRTUAL0RC(RenderSceneData *, _get_render_scene_data)
 	GDVIRTUAL0RC(RID, _get_environment)
 	GDVIRTUAL0RC(RID, _get_camera_attributes)
+
+	GDVIRTUAL0RC(RID, _get_directional_shadow_atlas_texture)
+	GDVIRTUAL0RC(int, _get_directional_shadow_light_count)
+	GDVIRTUAL1RC(RID, _get_directional_shadow_light, int)
+	GDVIRTUAL1RC(int, _get_directional_shadow_split_count, int)
+	GDVIRTUAL2RC(Rect2i, _get_directional_shadow_split_rect, int, int)
+	GDVIRTUAL2RC(Projection, _get_directional_shadow_split_projection, int, int)
+	GDVIRTUAL2RC(Transform3D, _get_directional_shadow_split_transform, int, int)
 };
