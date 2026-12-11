@@ -359,8 +359,10 @@ void main() {
 	ivec2 oct_pos = (pos / OCT_SIZE) * (OCT_SIZE + 2) + ivec2(1);
 	ivec2 local_pos = pos % OCT_SIZE;
 
-	//compute the octahedral normal for this texel
-	vec3 normal = octahedron_encode(vec2(local_pos) / float(OCT_SIZE));
+	// Compute the octahedral normal at this texel's center. Readers map the full
+	// [0, 1] octahedral range onto the OCT_SIZE texels, and the border copies below
+	// mirror around the center, both of which assume texel centers.
+	vec3 normal = octahedron_encode((vec2(local_pos) + 0.5) / float(OCT_SIZE));
 
 	// read the spherical harmonic
 
