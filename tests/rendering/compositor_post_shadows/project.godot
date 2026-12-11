@@ -15,9 +15,10 @@ run/main_scene="res://main.tscn"
 
 [display]
 
-window/size/viewport_width=256
-window/size/viewport_height=256
+window/size/viewport_width=384
+window/size/viewport_height=384
 
 [rendering]
 
 anti_aliasing/quality/use_taa=false
+lights_and_shadows/directional_shadow/size=3001

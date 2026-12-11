@@ -1,7 +1,9 @@
 extends CompositorEffect
 
-# Draws an axis-aligned box into every directional shadow split rendered this frame.
-# The box is never drawn to the screen, so anything that shows up on screen is only its shadow.
+# Draws axis-aligned boxes into every directional shadow split rendered this frame. The boxes are never
+# drawn to the screen, so anything that shows up on screen is only their shadow.
+# Every callback also records what RenderData reported, so the test can check the API values; with any
+# callback type other than EFFECT_CALLBACK_TYPE_POST_SHADOWS the effect only records.
 
 const VERTEX_SHADER := """
 #version 450
@@ -27,7 +29,7 @@ void main() {
 	vec3 world_position = params.box_center.xyz + corner * params.box_half_size.xyz;
 	gl_Position = params.clip_from_world * vec4(world_position, 1.0);
 	// Flatten geometry between the light and the split's near plane onto that plane, like the
-	// built-in shadow casters do, so it still casts instead of being clipped.
+	// built-in shadow casters do with pancaking, so it still casts instead of being clipped.
 	gl_Position.z = min(gl_Position.z, 0.9999 * gl_Position.w);
 }
 """
@@ -39,33 +41,51 @@ void main() {
 }
 """
 
-var box_center := Vector3.ZERO
-var box_half_size := Vector3.ONE
+# The boxes to draw, as AABBs in world space.
+var boxes: Array[AABB] = []
 
 var _rd: RenderingDevice
 var _shader := RID()
 var _pipeline := RID()
 var _pipeline_framebuffer_format := RenderingDevice.INVALID_FORMAT_ID
 
+var _mutex := Mutex.new()
+var _report := {}
 
-func _init() -> void:
-	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_SHADOWS
+
+func _init(callback_type := EFFECT_CALLBACK_TYPE_POST_SHADOWS) -> void:
+	effect_callback_type = callback_type
 	_rd = RenderingServer.get_rendering_device()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _shader.is_valid():
-		# Freeing the shader also frees the pipeline that depends on it.
-		_rd.free_rid(_shader)
+		# Rendering device resources must be freed on the render thread. Freeing the shader also frees
+		# the pipeline that depends on it.
+		RenderingServer.call_on_render_thread(_rd.free_rid.bind(_shader))
+		_shader = RID()
+
+
+# Returns what RenderData reported during the last callback:
+# { atlas_texture: RID, atlas_texture_exists: bool, lights: [{ light: RID, splits: [Rect2i] }] }.
+func get_report() -> Dictionary:
+	_mutex.lock()
+	var report := _report.duplicate(true)
+	_mutex.unlock()
+	return report
 
 
 func _render_callback(callback_type: int, render_data: RenderData) -> void:
+	_record(render_data)
 	if callback_type != EFFECT_CALLBACK_TYPE_POST_SHADOWS:
 		return
-
-	var framebuffer: RID = render_data.get_directional_shadow_atlas_framebuffer()
-	if not framebuffer.is_valid():
+	if render_data.get_directional_shadow_light_count() == 0:
 		return
+
+	var atlas_texture: RID = render_data.get_directional_shadow_atlas_texture()
+	# The cache returns the same framebuffer for the same texture, and frees it when the texture is freed,
+	# for example when the atlas is resized.
+	var framebuffer := FramebufferCacheRD.get_cache_multipass([atlas_texture], [], 1)
 	_ensure_pipeline(framebuffer)
 
 	for light in render_data.get_directional_shadow_light_count():
@@ -73,15 +93,37 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 			var projection: Projection = render_data.get_directional_shadow_split_projection(light, split)
 			var transform: Transform3D = render_data.get_directional_shadow_split_transform(light, split)
 			var rect: Rect2i = render_data.get_directional_shadow_split_rect(light, split)
-			_draw_box(framebuffer, rect, projection * Projection(transform.affine_inverse()))
+			var clip_from_world := projection * Projection(transform.affine_inverse())
+			for box in boxes:
+				_draw_box(framebuffer, rect, clip_from_world, box)
 
 
-func _draw_box(framebuffer: RID, rect: Rect2i, clip_from_world: Projection) -> void:
+func _record(render_data: RenderData) -> void:
+	var atlas_texture: RID = render_data.get_directional_shadow_atlas_texture()
+	var lights := []
+	for light in render_data.get_directional_shadow_light_count():
+		var splits := []
+		for split in render_data.get_directional_shadow_split_count(light):
+			splits.append(render_data.get_directional_shadow_split_rect(light, split))
+		lights.append({ light = render_data.get_directional_shadow_light(light), splits = splits })
+
+	_mutex.lock()
+	_report = {
+		atlas_texture = atlas_texture,
+		atlas_texture_exists = atlas_texture.is_valid() and _rd.texture_is_valid(atlas_texture),
+		lights = lights,
+	}
+	_mutex.unlock()
+
+
+func _draw_box(framebuffer: RID, rect: Rect2i, clip_from_world: Projection, box: AABB) -> void:
 	var params := PackedFloat32Array()
 	for column: Vector4 in [clip_from_world.x, clip_from_world.y, clip_from_world.z, clip_from_world.w]:
 		params.append_array([column.x, column.y, column.z, column.w])
-	params.append_array([box_center.x, box_center.y, box_center.z, 0.0])
-	params.append_array([box_half_size.x, box_half_size.y, box_half_size.z, 0.0])
+	var center := box.get_center()
+	var half_size := box.size * 0.5
+	params.append_array([center.x, center.y, center.z, 0.0])
+	params.append_array([half_size.x, half_size.y, half_size.z, 0.0])
 	var params_bytes := params.to_byte_array()
 
 	# DRAW_DEFAULT_ALL keeps the depth the built-in casters already wrote into the atlas.
@@ -109,7 +151,9 @@ func _ensure_pipeline(framebuffer: RID) -> void:
 	if _pipeline.is_valid():
 		_rd.free_rid(_pipeline)
 
-	# Godot renders shadows with reversed Z: larger depth values are closer to the light.
+	# Godot renders shadows with reversed Z: larger depth values are closer to the light. Culling is left
+	# disabled; directional shadow projections do not flip Y, which reverses the winding compared to the
+	# camera's projection.
 	var depth_state := RDPipelineDepthStencilState.new()
 	depth_state.enable_depth_test = true
 	depth_state.enable_depth_write = true
