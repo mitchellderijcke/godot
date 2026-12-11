@@ -48,7 +48,6 @@ public:
 	virtual RID get_camera_attributes() const = 0;
 
 	virtual RID get_directional_shadow_atlas_texture() const = 0;
-	virtual RID get_directional_shadow_atlas_framebuffer() const = 0;
 	virtual int get_directional_shadow_light_count() const = 0;
 	virtual RID get_directional_shadow_light(int p_light) const = 0;
 	virtual int get_directional_shadow_split_count(int p_light) const = 0;

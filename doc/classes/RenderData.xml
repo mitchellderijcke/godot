@@ -16,17 +16,12 @@
 				Returns the [RID] of the camera attributes object in the [RenderingServer] being used to render this viewport.
 			</description>
 		</method>
-		<method name="get_directional_shadow_atlas_framebuffer" qualifiers="const">
-			<return type="RID" />
-			<description>
-				Returns the [RID] of the [RenderingDevice] framebuffer of the directional shadow atlas, whose only attachment is the atlas depth texture (see [method get_directional_shadow_atlas_texture]). Returns an empty [RID] if no directional shadows have been rendered yet.
-				To add shadow casters in an [constant CompositorEffect.EFFECT_CALLBACK_TYPE_POST_SHADOWS] callback, begin a draw list on this framebuffer with [constant RenderingDevice.DRAW_DEFAULT_ALL] so the depth of the built-in casters is kept, and pass the rectangle from [method get_directional_shadow_split_rect] as its region. Shadows use reversed Z, so draw with [constant RenderingDevice.COMPARE_OP_GREATER_OR_EQUAL] as the depth comparison.
-			</description>
-		</method>
 		<method name="get_directional_shadow_atlas_texture" qualifiers="const">
 			<return type="RID" />
 			<description>
-				Returns the [RID] of the [RenderingDevice] depth texture holding the directional shadow atlas, which every directional light's shadow splits are rendered into. Returns an empty [RID] if no directional shadows have been rendered yet.
+				Returns the [RID] of the [RenderingDevice] depth texture holding the directional shadow atlas, which every directional light's shadow splits are rendered into. Returns an empty [RID] if no directional shadows have been rendered this frame, for example in [constant CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_OPAQUE] callbacks or when no directional light casts shadows.
+				To add shadow casters in an [constant CompositorEffect.EFFECT_CALLBACK_TYPE_POST_SHADOWS] callback, get a framebuffer for this texture with [method FramebufferCacheRD.get_cache_multipass], begin a draw list on it with [constant RenderingDevice.DRAW_DEFAULT_ALL] so the depth of the built-in casters is kept, and pass the rectangle from [method get_directional_shadow_split_rect] as its region. Shadows use reversed Z, so draw with [constant RenderingDevice.COMPARE_OP_GREATER_OR_EQUAL] as the depth comparison.
+				[b]Note:[/b] The texture is owned by the renderer: do not free it, and do not keep it across frames, as it is replaced when the atlas is resized.
 			</description>
 		</method>
 		<method name="get_directional_shadow_light" qualifiers="const">
@@ -58,7 +53,8 @@
 				[codeblock]
 				var clip_from_world = render_data.get_directional_shadow_split_projection(light, split) * Projection(render_data.get_directional_shadow_split_transform(light, split).affine_inverse())
 				[/codeblock]
-				[b]Note:[/b] The projection only covers the depth range around the camera's view that the split needs, so a caster between the light and that range would be clipped. The built-in casters avoid this by clamping their depth to just inside the near plane ([code]z = min(z, 0.9999 * w)[/code] in clip space), see [member DirectionalLight3D.directional_shadow_pancake_size]; do the same for custom casters.
+				Unlike [method RenderSceneData.get_cam_projection], it does not flip Y, so triangles have the opposite winding: front faces of the camera's view are back faces here.
+				[b]Note:[/b] The projection only covers the depth range around the camera's view that the split needs, so a caster between the light and that range would be clipped. When [member DirectionalLight3D.directional_shadow_pancake_size] is greater than [code]0[/code], the built-in casters avoid this by clamping their depth to just inside the near plane ([code]z = min(z, 0.9999 * w)[/code] in clip space); custom casters can do the same.
 			</description>
 		</method>
 		<method name="get_directional_shadow_split_rect" qualifiers="const">

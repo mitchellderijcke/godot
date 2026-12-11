@@ -97,7 +97,6 @@ protected:
 	virtual RID get_camera_attributes() const override;
 
 	virtual RID get_directional_shadow_atlas_texture() const override;
-	virtual RID get_directional_shadow_atlas_framebuffer() const override;
 	virtual int get_directional_shadow_light_count() const override;
 	virtual RID get_directional_shadow_light(int p_light) const override;
 	virtual int get_directional_shadow_split_count(int p_light) const override;
@@ -111,7 +110,6 @@ protected:
 	GDVIRTUAL0RC(RID, _get_camera_attributes)
 
 	GDVIRTUAL0RC(RID, _get_directional_shadow_atlas_texture)
-	GDVIRTUAL0RC(RID, _get_directional_shadow_atlas_framebuffer)
 	GDVIRTUAL0RC(int, _get_directional_shadow_light_count)
 	GDVIRTUAL1RC(RID, _get_directional_shadow_light, int)
 	GDVIRTUAL1RC(int, _get_directional_shadow_split_count, int)

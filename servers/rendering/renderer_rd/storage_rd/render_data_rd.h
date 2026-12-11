@@ -38,7 +38,7 @@
 class RenderDataRD : public RenderData {
 	GDCLASS(RenderDataRD, RenderData);
 
-	int _find_directional_shadow_light(int p_light) const;
+	bool _find_directional_shadow_light(int p_light, uint32_t &r_first, int &r_split_count) const;
 	int _get_directional_shadow_index(int p_light, int p_split) const;
 
 public:
@@ -50,7 +50,6 @@ public:
 	virtual RID get_camera_attributes() const override { return camera_attributes; }
 
 	virtual RID get_directional_shadow_atlas_texture() const override;
-	virtual RID get_directional_shadow_atlas_framebuffer() const override;
 	virtual int get_directional_shadow_light_count() const override;
 	virtual RID get_directional_shadow_light(int p_light) const override;
 	virtual int get_directional_shadow_split_count(int p_light) const override;

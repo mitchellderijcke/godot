@@ -120,7 +120,6 @@ void RenderDataExtension::_bind_methods() {
 	GDVIRTUAL_BIND(_get_camera_attributes)
 
 	GDVIRTUAL_BIND(_get_directional_shadow_atlas_texture)
-	GDVIRTUAL_BIND(_get_directional_shadow_atlas_framebuffer)
 	GDVIRTUAL_BIND(_get_directional_shadow_light_count)
 	GDVIRTUAL_BIND(_get_directional_shadow_light, "light")
 	GDVIRTUAL_BIND(_get_directional_shadow_split_count, "light")
@@ -156,12 +155,6 @@ RID RenderDataExtension::get_camera_attributes() const {
 RID RenderDataExtension::get_directional_shadow_atlas_texture() const {
 	RID ret;
 	GDVIRTUAL_CALL(_get_directional_shadow_atlas_texture, ret);
-	return ret;
-}
-
-RID RenderDataExtension::get_directional_shadow_atlas_framebuffer() const {
-	RID ret;
-	GDVIRTUAL_CALL(_get_directional_shadow_atlas_framebuffer, ret);
 	return ret;
 }
 

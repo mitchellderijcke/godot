@@ -39,7 +39,6 @@ void RenderData::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_camera_attributes"), &RenderData::get_camera_attributes);
 
 	ClassDB::bind_method(D_METHOD("get_directional_shadow_atlas_texture"), &RenderData::get_directional_shadow_atlas_texture);
-	ClassDB::bind_method(D_METHOD("get_directional_shadow_atlas_framebuffer"), &RenderData::get_directional_shadow_atlas_framebuffer);
 	ClassDB::bind_method(D_METHOD("get_directional_shadow_light_count"), &RenderData::get_directional_shadow_light_count);
 	ClassDB::bind_method(D_METHOD("get_directional_shadow_light", "light"), &RenderData::get_directional_shadow_light);
 	ClassDB::bind_method(D_METHOD("get_directional_shadow_split_count", "light"), &RenderData::get_directional_shadow_split_count);

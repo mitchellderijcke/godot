@@ -15,12 +15,6 @@
 				Implement this in GDExtension to return the [RID] for the implementation's camera attributes object.
 			</description>
 		</method>
-		<method name="_get_directional_shadow_atlas_framebuffer" qualifiers="virtual const">
-			<return type="RID" />
-			<description>
-				Implement this in GDExtension to return the [RID] of the framebuffer of the directional shadow atlas. See [method RenderData.get_directional_shadow_atlas_framebuffer].
-			</description>
-		</method>
 		<method name="_get_directional_shadow_atlas_texture" qualifiers="virtual const">
 			<return type="RID" />
 			<description>

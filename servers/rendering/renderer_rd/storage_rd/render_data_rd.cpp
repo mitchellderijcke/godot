@@ -33,35 +33,42 @@
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 
 // `directional_shadows` lists the entries of `render_shadows` rendered into the directional shadow atlas
-// this frame: one per split, grouped by light, with each light's splits in order.
+// this frame: one per split, grouped by light, with each light's splits in order. It is only filled while
+// rendering, so on a frame (or a RenderDataRD) without directional shadows every getter returns an empty
+// value without touching the light storage.
 
-int RenderDataRD::_find_directional_shadow_light(int p_light) const {
+bool RenderDataRD::_find_directional_shadow_light(int p_light, uint32_t &r_first, int &r_split_count) const {
 	int light = -1;
-	RID previous_light_instance;
+	RID light_instance;
 	for (uint32_t i = 0; i < directional_shadows.size(); i++) {
-		const RID light_instance = render_shadows[directional_shadows[i]].light;
-		if (light_instance != previous_light_instance) {
-			light++;
+		const RID current_light_instance = render_shadows[directional_shadows[i]].light;
+		if (current_light_instance != light_instance) {
 			if (light == p_light) {
-				return i;
+				break; // All splits of the requested light have been counted.
 			}
-			previous_light_instance = light_instance;
+			light++;
+			light_instance = current_light_instance;
+			r_first = i;
+			r_split_count = 0;
 		}
+		r_split_count++;
 	}
-	return -1;
+	return p_light >= 0 && light == p_light;
 }
 
 int RenderDataRD::_get_directional_shadow_index(int p_light, int p_split) const {
-	ERR_FAIL_INDEX_V(p_split, get_directional_shadow_split_count(p_light), -1);
-	return directional_shadows[_find_directional_shadow_light(p_light) + p_split];
+	uint32_t first = 0;
+	int split_count = 0;
+	ERR_FAIL_COND_V_MSG(!_find_directional_shadow_light(p_light, first, split_count), -1, vformat("Index p_light = %d is out of bounds (get_directional_shadow_light_count() = %d).", p_light, get_directional_shadow_light_count()));
+	ERR_FAIL_INDEX_V(p_split, split_count, -1);
+	return directional_shadows[first + p_split];
 }
 
 RID RenderDataRD::get_directional_shadow_atlas_texture() const {
+	if (directional_shadows.is_empty()) {
+		return RID();
+	}
 	return RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture();
-}
-
-RID RenderDataRD::get_directional_shadow_atlas_framebuffer() const {
-	return RendererRD::LightStorage::get_singleton()->direction_shadow_get_fb();
 }
 
 int RenderDataRD::get_directional_shadow_light_count() const {
@@ -77,37 +84,39 @@ int RenderDataRD::get_directional_shadow_light_count() const {
 }
 
 RID RenderDataRD::get_directional_shadow_light(int p_light) const {
-	ERR_FAIL_INDEX_V(p_light, get_directional_shadow_light_count(), RID());
-	const RID light_instance = render_shadows[directional_shadows[_find_directional_shadow_light(p_light)]].light;
-	return RendererRD::LightStorage::get_singleton()->light_instance_get_base_light(light_instance);
+	uint32_t first = 0;
+	int split_count = 0;
+	ERR_FAIL_COND_V_MSG(!_find_directional_shadow_light(p_light, first, split_count), RID(), vformat("Index p_light = %d is out of bounds (get_directional_shadow_light_count() = %d).", p_light, get_directional_shadow_light_count()));
+	return RendererRD::LightStorage::get_singleton()->light_instance_get_base_light(render_shadows[directional_shadows[first]].light);
 }
 
 int RenderDataRD::get_directional_shadow_split_count(int p_light) const {
-	ERR_FAIL_INDEX_V(p_light, get_directional_shadow_light_count(), 0);
-	const int first = _find_directional_shadow_light(p_light);
-	const RID light_instance = render_shadows[directional_shadows[first]].light;
-	int count = 0;
-	for (uint32_t i = first; i < directional_shadows.size() && render_shadows[directional_shadows[i]].light == light_instance; i++) {
-		count++;
-	}
-	return count;
+	uint32_t first = 0;
+	int split_count = 0;
+	ERR_FAIL_COND_V_MSG(!_find_directional_shadow_light(p_light, first, split_count), 0, vformat("Index p_light = %d is out of bounds (get_directional_shadow_light_count() = %d).", p_light, get_directional_shadow_light_count()));
+	return split_count;
 }
 
 Rect2i RenderDataRD::get_directional_shadow_split_rect(int p_light, int p_split) const {
 	const int index = _get_directional_shadow_index(p_light, p_split);
-	ERR_FAIL_COND_V(index < 0, Rect2i());
+	if (index < 0) {
+		return Rect2i();
+	}
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
-	// The light instance keeps the rect normalized to the atlas size, a power of two, so scaling back is exact.
+	// The light instance keeps the rect normalized to the atlas size, which is not always a power of two,
+	// so round to undo the precision lost in the division.
 	Rect2 rect = light_storage->light_instance_get_directional_shadow_atlas_rect(render_shadows[index].light, render_shadows[index].pass);
-	const float atlas_size = light_storage->directional_shadow_get_size();
+	const real_t atlas_size = light_storage->directional_shadow_get_size();
 	rect.position *= atlas_size;
 	rect.size *= atlas_size;
-	return Rect2i(rect);
+	return Rect2i(Vector2i(rect.position.round()), Vector2i(rect.size.round()));
 }
 
 Projection RenderDataRD::get_directional_shadow_split_projection(int p_light, int p_split) const {
 	const int index = _get_directional_shadow_index(p_light, p_split);
-	ERR_FAIL_COND_V(index < 0, Projection());
+	if (index < 0) {
+		return Projection();
+	}
 	// Directional shadows are rendered without flipping Y.
 	Projection correction;
 	correction.set_depth_correction(false);
@@ -116,6 +125,8 @@ Projection RenderDataRD::get_directional_shadow_split_projection(int p_light, in
 
 Transform3D RenderDataRD::get_directional_shadow_split_transform(int p_light, int p_split) const {
 	const int index = _get_directional_shadow_index(p_light, p_split);
-	ERR_FAIL_COND_V(index < 0, Transform3D());
+	if (index < 0) {
+		return Transform3D();
+	}
 	return RendererRD::LightStorage::get_singleton()->light_instance_get_shadow_transform(render_shadows[index].light, render_shadows[index].pass);
 }
