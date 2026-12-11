@@ -1879,11 +1879,8 @@ void fragment_shader(in SceneData scene_data) {
 		vec3 cam_normal = mat3(inv_view_matrix) * indirect_normal;
 		vec3 cam_reflection = mat3(inv_view_matrix) * reflect(-view, indirect_normal);
 
-		//apply y-mult
+		//apply y-mult to the position only, the normal and reflection stay in world space
 		cam_pos.y *= sdfgi.y_mult;
-		cam_normal.y *= sdfgi.y_mult;
-		cam_normal = normalize(cam_normal);
-		cam_reflection.y *= sdfgi.y_mult;
 		cam_normal = normalize(cam_normal);
 		cam_reflection = normalize(cam_reflection);
 

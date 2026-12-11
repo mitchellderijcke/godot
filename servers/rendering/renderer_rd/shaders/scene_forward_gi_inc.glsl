@@ -123,8 +123,10 @@ vec2 octahedron_encode(vec3 n) {
 	return n.xy;
 }
 
+// The normals are in world space. The positions are in cascade space, where Y is scaled by y_mult.
 void sdfgi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal, vec3 cam_specular_normal, bool use_specular, float roughness, out vec3 diffuse_light, out vec3 specular_light, out float blend) {
-	cascade_pos += cam_normal * sdfgi.normal_bias;
+	vec3 world_scale = vec3(1.0, 1.0 / sdfgi.y_mult, 1.0);
+	cascade_pos += normalize(cam_normal / world_scale) * sdfgi.normal_bias;
 
 	vec3 base_pos = floor(cascade_pos);
 	//cascade_pos += mix(vec3(0.0),vec3(0.01),lessThan(abs(cascade_pos-base_pos),vec3(0.01))) * cam_normal;
@@ -158,7 +160,7 @@ void sdfgi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal
 
 		vec3 probe_pos = vec3(probe_posi);
 		vec3 probe_to_pos = cascade_pos - probe_pos;
-		vec3 probe_dir = normalize(-probe_to_pos);
+		vec3 probe_dir = normalize(-probe_to_pos * world_scale);
 
 		vec3 trilinear = vec3(1.0) - abs(probe_to_pos);
 		float weight = trilinear.x * trilinear.y * trilinear.z * max(0.005, dot(cam_normal, probe_dir));
