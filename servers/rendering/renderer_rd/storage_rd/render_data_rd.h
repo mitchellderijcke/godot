@@ -38,6 +38,9 @@
 class RenderDataRD : public RenderData {
 	GDCLASS(RenderDataRD, RenderData);
 
+	int _find_directional_shadow_light(int p_light) const;
+	int _get_directional_shadow_index(int p_light, int p_split) const;
+
 public:
 	// Access methods to expose data externally
 	virtual Ref<RenderSceneBuffers> get_render_scene_buffers() const override { return render_buffers; }
@@ -45,6 +48,15 @@ public:
 
 	virtual RID get_environment() const override { return environment; }
 	virtual RID get_camera_attributes() const override { return camera_attributes; }
+
+	virtual RID get_directional_shadow_atlas_texture() const override;
+	virtual RID get_directional_shadow_atlas_framebuffer() const override;
+	virtual int get_directional_shadow_light_count() const override;
+	virtual RID get_directional_shadow_light(int p_light) const override;
+	virtual int get_directional_shadow_split_count(int p_light) const override;
+	virtual Rect2i get_directional_shadow_split_rect(int p_light, int p_split) const override;
+	virtual Projection get_directional_shadow_split_projection(int p_light, int p_split) const override;
+	virtual Transform3D get_directional_shadow_split_transform(int p_light, int p_split) const override;
 
 	// Members are publicly accessible within the render engine.
 	Ref<RenderSceneBuffersRD> render_buffers;

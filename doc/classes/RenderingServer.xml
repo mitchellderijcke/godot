@@ -5680,6 +5680,9 @@
 		<constant name="COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT" value="4" enum="CompositorEffectCallbackType">
 			The callback is called after our transparent rendering pass, but before any built-in post-processing effects and output to our render target.
 		</constant>
+		<constant name="COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SHADOWS" value="5" enum="CompositorEffectCallbackType">
+			The callback is called after shadow maps have been rendered for this frame, but before our opaque rendering pass. Use the directional shadow methods of [RenderData] to draw additional shadow casters into the directional shadow atlas.
+		</constant>
 		<constant name="COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY" value="-1" enum="CompositorEffectCallbackType">
 		</constant>
 		<constant name="ENV_BG_CLEAR_COLOR" value="0" enum="EnvironmentBG">

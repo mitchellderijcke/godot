@@ -15,6 +15,62 @@
 				Implement this in GDExtension to return the [RID] for the implementation's camera attributes object.
 			</description>
 		</method>
+		<method name="_get_directional_shadow_atlas_framebuffer" qualifiers="virtual const">
+			<return type="RID" />
+			<description>
+				Implement this in GDExtension to return the [RID] of the framebuffer of the directional shadow atlas. See [method RenderData.get_directional_shadow_atlas_framebuffer].
+			</description>
+		</method>
+		<method name="_get_directional_shadow_atlas_texture" qualifiers="virtual const">
+			<return type="RID" />
+			<description>
+				Implement this in GDExtension to return the [RID] of the directional shadow atlas texture. See [method RenderData.get_directional_shadow_atlas_texture].
+			</description>
+		</method>
+		<method name="_get_directional_shadow_light" qualifiers="virtual const">
+			<return type="RID" />
+			<param index="0" name="light" type="int" />
+			<description>
+				Implement this in GDExtension to return the [RID] of the light at index [param light] whose shadow was rendered into the directional shadow atlas. See [method RenderData.get_directional_shadow_light].
+			</description>
+		</method>
+		<method name="_get_directional_shadow_light_count" qualifiers="virtual const">
+			<return type="int" />
+			<description>
+				Implement this in GDExtension to return the number of directional lights whose shadows were rendered into the directional shadow atlas this frame. See [method RenderData.get_directional_shadow_light_count].
+			</description>
+		</method>
+		<method name="_get_directional_shadow_split_count" qualifiers="virtual const">
+			<return type="int" />
+			<param index="0" name="light" type="int" />
+			<description>
+				Implement this in GDExtension to return the number of shadow splits rendered for the directional light at index [param light]. See [method RenderData.get_directional_shadow_split_count].
+			</description>
+		</method>
+		<method name="_get_directional_shadow_split_projection" qualifiers="virtual const">
+			<return type="Projection" />
+			<param index="0" name="light" type="int" />
+			<param index="1" name="split" type="int" />
+			<description>
+				Implement this in GDExtension to return the projection used to render the shadow split [param split] of the directional light at index [param light]. See [method RenderData.get_directional_shadow_split_projection].
+			</description>
+		</method>
+		<method name="_get_directional_shadow_split_rect" qualifiers="virtual const">
+			<return type="Rect2i" />
+			<param index="0" name="light" type="int" />
+			<param index="1" name="split" type="int" />
+			<description>
+				Implement this in GDExtension to return the rectangle of the directional shadow atlas that the shadow split [param split] of the directional light at index [param light] was rendered into. See [method RenderData.get_directional_shadow_split_rect].
+			</description>
+		</method>
+		<method name="_get_directional_shadow_split_transform" qualifiers="virtual const">
+			<return type="Transform3D" />
+			<param index="0" name="light" type="int" />
+			<param index="1" name="split" type="int" />
+			<description>
+				Implement this in GDExtension to return the camera transform used to render the shadow split [param split] of the directional light at index [param light]. See [method RenderData.get_directional_shadow_split_transform].
+			</description>
+		</method>
 		<method name="_get_environment" qualifiers="virtual const">
 			<return type="RID" />
 			<description>

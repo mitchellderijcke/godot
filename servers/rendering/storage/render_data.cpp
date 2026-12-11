@@ -37,4 +37,13 @@ void RenderData::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_render_scene_data"), &RenderData::get_render_scene_data);
 	ClassDB::bind_method(D_METHOD("get_environment"), &RenderData::get_environment);
 	ClassDB::bind_method(D_METHOD("get_camera_attributes"), &RenderData::get_camera_attributes);
+
+	ClassDB::bind_method(D_METHOD("get_directional_shadow_atlas_texture"), &RenderData::get_directional_shadow_atlas_texture);
+	ClassDB::bind_method(D_METHOD("get_directional_shadow_atlas_framebuffer"), &RenderData::get_directional_shadow_atlas_framebuffer);
+	ClassDB::bind_method(D_METHOD("get_directional_shadow_light_count"), &RenderData::get_directional_shadow_light_count);
+	ClassDB::bind_method(D_METHOD("get_directional_shadow_light", "light"), &RenderData::get_directional_shadow_light);
+	ClassDB::bind_method(D_METHOD("get_directional_shadow_split_count", "light"), &RenderData::get_directional_shadow_split_count);
+	ClassDB::bind_method(D_METHOD("get_directional_shadow_split_rect", "light", "split"), &RenderData::get_directional_shadow_split_rect);
+	ClassDB::bind_method(D_METHOD("get_directional_shadow_split_projection", "light", "split"), &RenderData::get_directional_shadow_split_projection);
+	ClassDB::bind_method(D_METHOD("get_directional_shadow_split_transform", "light", "split"), &RenderData::get_directional_shadow_split_transform);
 }
