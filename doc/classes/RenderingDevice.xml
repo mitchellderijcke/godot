@@ -2848,7 +2848,7 @@
 			Support for high dynamic range (HDR) output.
 		</constant>
 		<constant name="SUPPORTS_BUFFER_INT64_ATOMICS" value="14" enum="Features">
-			Support for atomic operations on 64-bit integers in storage buffers. When supported, compute shaders can enable the [code]GL_EXT_shader_atomic_int64[/code] GLSL extension and use functions such as [code]atomicMax()[/code] on [code]uint64_t[/code] and [code]int64_t[/code] buffer members, together with [code]GL_EXT_shader_explicit_arithmetic_types_int64[/code] to declare them.
+			Support for atomic operations on 64-bit integers in storage buffers. When supported, compute shaders can enable the [code]GL_EXT_shader_atomic_int64[/code] GLSL extension and use functions such as [code]atomicMax()[/code] on [code]uint64_t[/code] and [code]int64_t[/code] buffer members, together with [code]GL_EXT_shader_explicit_arithmetic_types_int64[/code] to declare them. Atomic operations on 64-bit integers in [code]shared[/code] variables are not enabled.
 			[codeblock lang=text]
 			#version 450
 			#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
@@ -2871,7 +2871,7 @@
 			[b]Note:[/b] This is currently only supported when using Vulkan.
 		</constant>
 		<constant name="SUPPORTS_IMAGE_INT64_ATOMICS" value="15" enum="Features">
-			Support for atomic operations on 64-bit integer storage images, using the [code]GL_EXT_shader_image_int64[/code] GLSL extension. The image must use [constant DATA_FORMAT_R64_UINT] or [constant DATA_FORMAT_R64_SINT] with [constant TEXTURE_USAGE_STORAGE_ATOMIC_BIT]; check that the format is supported for that usage with [method texture_is_format_supported_for_usage].
+			Support for atomic operations on 64-bit integer storage images, using the [code]GL_EXT_shader_image_int64[/code] GLSL extension, together with [code]GL_EXT_shader_explicit_arithmetic_types_int64[/code] to declare the values. The image must use [constant DATA_FORMAT_R64_UINT] or [constant DATA_FORMAT_R64_SINT] with [constant TEXTURE_USAGE_STORAGE_ATOMIC_BIT]; check that the format is supported for that usage with [method texture_is_format_supported_for_usage].
 			[b]Note:[/b] This is currently only supported when using Vulkan.
 		</constant>
 		<constant name="LIMIT_MAX_BOUND_UNIFORM_SETS" value="0" enum="Limit">

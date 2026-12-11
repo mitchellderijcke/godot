@@ -1062,6 +1062,10 @@ VkInstance RenderingContextDriverVulkan::instance_get() const {
 	return instance;
 }
 
+uint32_t RenderingContextDriverVulkan::api_version_get() const {
+	return instance_api_version;
+}
+
 VkPhysicalDevice RenderingContextDriverVulkan::physical_device_get(uint32_t p_device_index) const {
 	DEV_ASSERT(p_device_index < physical_devices.size());
 	return physical_devices[p_device_index];

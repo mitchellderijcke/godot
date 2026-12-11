@@ -5,7 +5,8 @@ extends Node
 # Many invocations race to write to a few slots with atomicMax(). Each invocation packs a pseudo-random
 # depth in the upper 32 bits and its own ID in the lower 32 bits, so each slot must end up holding the
 # largest depth that was written to it together with the ID of the invocation that wrote it, exactly
-# as computed on the CPU. A device that compared only one half of the values would keep another ID.
+# as computed on the CPU. The depths use all 32 bits, so the values must compare as unsigned 64-bit
+# integers, and every depth is written twice to each slot, so the IDs must break the ties.
 #
 # Each check is skipped, and reported as such, when the device does not support it.
 #
@@ -32,7 +33,7 @@ layout(local_size_x = %d) in;
 %s
 
 uint64_t packed_value(uint id) {
-	uint depth = (id * 2654435761u) >> 1;
+	uint depth = (id / (2 * SLOT_COUNT)) * 2654435761u;
 	return (uint64_t(depth) << 32) | uint64_t(id);
 }
 
@@ -96,6 +97,8 @@ func _run_buffer() -> PackedByteArray:
 	var zeros := PackedByteArray()
 	zeros.resize(SLOT_COUNT * 8)
 	var buffer := _rd.storage_buffer_create(zeros.size(), zeros)
+	if not _check(buffer.is_valid(), "buffer: the storage buffer must be created"):
+		return PackedByteArray()
 	var uniform := RDUniform.new()
 	uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
 	uniform.binding = 0
@@ -120,6 +123,8 @@ func _run_image() -> PackedByteArray:
 	var zeros := PackedByteArray()
 	zeros.resize(SLOT_COUNT * 8)
 	var image := _rd.texture_create(format, RDTextureView.new(), [zeros])
+	if not _check(image.is_valid(), "image: the storage image must be created"):
+		return PackedByteArray()
 	var uniform := RDUniform.new()
 	uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
 	uniform.binding = 0
@@ -148,6 +153,10 @@ func _dispatch(test: String, source: String, uniform: RDUniform) -> bool:
 
 	var pipeline := _rd.compute_pipeline_create(shader)
 	var uniform_set := _rd.uniform_set_create([uniform], shader, 0)
+	if not _check(pipeline.is_valid() and uniform_set.is_valid(), "%s: the pipeline and the uniform set must be created" % test):
+		# Frees the pipeline and the uniform set with it.
+		_rd.free_rid(shader)
+		return false
 	var list := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(list, pipeline)
 	_rd.compute_list_bind_uniform_set(list, uniform_set, 0)
@@ -165,28 +174,35 @@ func _check_slots(test: String, data: PackedByteArray) -> void:
 		return
 	if not _check(data.size() == SLOT_COUNT * 8, "%s: expected %d bytes, got %d" % [test, SLOT_COUNT * 8, data.size()]):
 		return
-	var expected := _expected_slots()
+	var expected_depths := PackedInt64Array()
+	var expected_ids := PackedInt64Array()
+	_expected_slots(expected_depths, expected_ids)
 	var wrong := 0
 	for slot in SLOT_COUNT:
-		var value := data.decode_u64(slot * 8)
-		if value != expected[slot]:
+		# The values are little-endian; reading the halves apart keeps them unsigned.
+		var id := data.decode_u32(slot * 8)
+		var depth := data.decode_u32(slot * 8 + 4)
+		if depth != expected_depths[slot] or id != expected_ids[slot]:
 			wrong += 1
 			if wrong <= 4:
-				printerr("%s: slot %d holds 0x%016x, expected 0x%016x" % [test, slot, value, expected[slot]])
+				printerr("%s: slot %d holds depth 0x%08x and ID %d, expected depth 0x%08x and ID %d" % [test, slot, depth, id, expected_depths[slot], expected_ids[slot]])
 	if _check(wrong == 0, "%s: %d of %d slots hold the wrong value" % [test, wrong, SLOT_COUNT]):
 		print("PASSED %s: %d invocations resolved into %d slots" % [test, INVOCATION_COUNT, SLOT_COUNT])
 
 
-# The largest packed value written to each slot, as the shader computes it.
-static func _expected_slots() -> PackedInt64Array:
-	var expected := PackedInt64Array()
-	expected.resize(SLOT_COUNT)
+# The depth and ID of the largest packed value written to each slot, as the shader computes them.
+static func _expected_slots(r_depths: PackedInt64Array, r_ids: PackedInt64Array) -> void:
+	r_depths.resize(SLOT_COUNT)
+	r_depths.fill(-1)
+	r_ids.resize(SLOT_COUNT)
+	r_ids.fill(-1)
 	for id in INVOCATION_COUNT:
-		var depth := ((id * 2654435761) & 0xFFFFFFFF) >> 1
-		var packed := (depth << 32) | id
+		@warning_ignore("integer_division")
+		var depth := ((id / (2 * SLOT_COUNT)) * 2654435761) & 0xFFFFFFFF
 		var slot := id % SLOT_COUNT
-		expected[slot] = maxi(expected[slot], packed)
-	return expected
+		if depth > r_depths[slot] or (depth == r_depths[slot] and id > r_ids[slot]):
+			r_depths[slot] = depth
+			r_ids[slot] = id
 
 
 func _check(condition: bool, description: String) -> bool:

@@ -1041,7 +1041,8 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 				vulkan_memory_model_support = device_features_vk_1_2.vulkanMemoryModel;
 				vulkan_memory_model_device_scope_support = device_features_vk_1_2.vulkanMemoryModelDeviceScope;
 			}
-			if (enabled_device_extension_names.has(VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME)) {
+			// Core in Vulkan 1.2, so a device may not list the extension when the instance supports 1.2 too.
+			if (enabled_device_extension_names.has(VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME) || context_driver->api_version_get() >= VK_API_VERSION_1_2) {
 				shader_capabilities.shader_buffer_int64_atomics_is_supported = device_features_vk_1_2.shaderBufferInt64Atomics;
 			}
 		} else {
@@ -1066,7 +1067,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		}
 
 		// 64-bit atomics can only be used on 64-bit integers.
-		if (!physical_device_features.shaderInt64) {
+		if (!requested_device_features.shaderInt64) {
 			shader_capabilities.shader_buffer_int64_atomics_is_supported = false;
 			shader_capabilities.shader_image_int64_atomics_is_supported = false;
 		}
@@ -1392,9 +1393,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &vulkan_memory_model_features;
 	}
 
-	VkPhysicalDeviceShaderAtomicInt64FeaturesKHR shader_atomic_int64_features = {};
+	VkPhysicalDeviceShaderAtomicInt64Features shader_atomic_int64_features = {};
 	if (shader_capabilities.shader_buffer_int64_atomics_is_supported) {
-		shader_atomic_int64_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
+		shader_atomic_int64_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES;
 		shader_atomic_int64_features.pNext = create_info_next;
 		shader_atomic_int64_features.shaderBufferInt64Atomics = VK_TRUE;
 		create_info_next = &shader_atomic_int64_features;
@@ -2772,6 +2773,10 @@ BitField<RDD::TextureUsageBits> RenderingDeviceDriverVulkan::texture_get_usages_
 		supported.clear_flag(TEXTURE_USAGE_STORAGE_BIT);
 	}
 	if (!(flags & VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT)) {
+		supported.clear_flag(TEXTURE_USAGE_STORAGE_ATOMIC_BIT);
+	}
+	if ((p_format == DATA_FORMAT_R64_UINT || p_format == DATA_FORMAT_R64_SINT) && !shader_capabilities.shader_image_int64_atomics_is_supported) {
+		// The format may report atomic support even though the device was created without 64-bit image atomics.
 		supported.clear_flag(TEXTURE_USAGE_STORAGE_ATOMIC_BIT);
 	}
 	if (p_format != DATA_FORMAT_R8_UINT && p_format != DATA_FORMAT_R8G8_UNORM) {
