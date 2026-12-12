@@ -35,6 +35,7 @@
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_downsample.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_filter.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_hiz.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_prepare_indirect.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_reflection_resolve.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/ss_effects_downsample.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/ssao.glsl.gen.h"
@@ -474,6 +475,18 @@ private:
 		int32_t pad[2];
 	};
 
+	struct ScreenSpaceReflectionPrepareIndirectPushConstant {
+		uint32_t dispatch_count;
+		uint32_t pad[3];
+	};
+
+	// With half size SSR, the HI-Z, main and roughness filter passes dispatch indirectly, so they can be
+	// skipped when no pixel may show a reflection. The buffer holds a flag, then one dispatch per mipmap:
+	// the main pass uses mipmap 0, the HI-Z and filter passes mipmaps 1 and up.
+	static constexpr uint32_t SSR_INDIRECT_HEADER_SIZE = 4;
+	static constexpr uint32_t SSR_INDIRECT_DISPATCH_SIZE = 4;
+	static constexpr uint32_t SSR_INDIRECT_MAX_DISPATCHES = 32;
+
 	struct ScreenSpaceReflection {
 		ScreenSpaceReflectionDownsampleShaderRD downsample_shader;
 		RID downsample_shader_version;
@@ -495,7 +508,14 @@ private:
 		ScreenSpaceReflectionResolveShaderRD resolve_shader;
 		RID resolve_shader_version;
 		PipelineDeferredRD resolve_pipeline;
+
+		ScreenSpaceReflectionPrepareIndirectShaderRD prepare_indirect_shader;
+		RID prepare_indirect_shader_version;
+		PipelineDeferredRD prepare_indirect_pipeline;
+		RID indirect_buffer;
 	} ssr;
+
+	void _ssr_dispatch(RD::ComputeListID p_compute_list, uint32_t p_mipmap, uint32_t p_width, uint32_t p_height);
 
 	/* Subsurface scattering */
 
