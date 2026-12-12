@@ -10,6 +10,8 @@
 /* Include our forward mobile UBOs definitions etc. */
 #include "scene_forward_mobile_inc.glsl"
 
+#include "../scene_forward_at_depth_pass_inc.glsl"
+
 #define SHADER_IS_SRGB false
 #define SHADER_SPACE_FAR 0.0
 
@@ -843,6 +845,8 @@ void main() {
 
 /* Include our forward mobile UBOs definitions etc. */
 #include "scene_forward_mobile_inc.glsl"
+
+#include "../scene_forward_at_depth_pass_inc.glsl"
 
 /* Varyings */
 
