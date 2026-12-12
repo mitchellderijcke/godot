@@ -972,7 +972,8 @@ bool ShaderRD::shader_cache_cleanup_on_start = false;
 ShaderRD::ShaderRD() {
 	// Do not feel forced to use this, in most cases it makes little to no difference.
 	bool use_32_threads = false;
-	if (RD::get_singleton()->get_device_vendor_name() == "NVIDIA") {
+	// There is no rendering device when only building shader sources, such as in tests.
+	if (RD::get_singleton() != nullptr && RD::get_singleton()->get_device_vendor_name() == "NVIDIA") {
 		use_32_threads = true;
 	}
 	String base_compute_define_text;
