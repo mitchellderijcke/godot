@@ -9,6 +9,8 @@
 
 #include "scene_forward_clustered_inc.glsl"
 
+#include "../scene_forward_at_depth_pass_inc.glsl"
+
 #define SHADER_IS_SRGB false
 #define SHADER_SPACE_FAR 0.0
 
@@ -879,6 +881,8 @@ void main() {
 #include "../half_inc.glsl"
 
 #include "scene_forward_clustered_inc.glsl"
+
+#include "../scene_forward_at_depth_pass_inc.glsl"
 
 /* Varyings */
 
