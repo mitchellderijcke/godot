@@ -64,12 +64,21 @@ void main() {
 
 	float depth = texelFetch(source_depth, pixel_pos, 0).x;
 	vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
-	vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
 	float roughness = normal_roughness.w;
 	if (roughness > 0.5) {
 		roughness = 1.0 - roughness;
 	}
 	roughness /= (127.0 / 255.0);
+
+	// The main trace pass has no reflection for the sky, and the scene shader fades SSR out
+	// completely at a roughness of 0.7. Roughness is stored in steps of 1 / 127: 89 / 127 still holds
+	// materials just under 0.7, while 90 / 127 and up only holds materials of 0.7047 and more.
+	if (depth == 0.0 || roughness >= 0.705) {
+		imageStore(output_color, pixel_pos, vec4(0.0));
+		return;
+	}
+
+	vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
 
 	vec2 half_tex_coord = (pixel_pos + 0.5) * 0.5;
 	vec2 bilinear_weights = fract(half_tex_coord);
