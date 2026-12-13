@@ -67,6 +67,7 @@
 #define RB_HIZ SNAME("hiz")
 #define RB_SSR SNAME("ssr")
 #define RB_MIP_LEVEL SNAME("mip_level")
+#define RB_REFLECTIVE SNAME("reflective")
 
 class RenderSceneBuffersRD;
 
@@ -480,9 +481,10 @@ private:
 		uint32_t pad[3];
 	};
 
-	// With half size SSR, the HI-Z, main and roughness filter passes dispatch indirectly, so they can be
-	// skipped when no pixel may show a reflection. The buffer holds a flag, then one dispatch per mipmap:
-	// the main pass uses mipmap 0, the HI-Z and filter passes mipmaps 1 and up.
+	// With half size SSR, the HI-Z, main, roughness filter and resolve passes dispatch indirectly, so they
+	// can be skipped when no pixel may show a reflection. The buffer holds a flag, then one dispatch per
+	// mipmap and one for the resolve pass: the main pass uses mipmap 0, the HI-Z and filter passes
+	// mipmaps 1 and up.
 	static constexpr uint32_t SSR_INDIRECT_HEADER_SIZE = 4;
 	static constexpr uint32_t SSR_INDIRECT_DISPATCH_SIZE = 4;
 	static constexpr uint32_t SSR_INDIRECT_MAX_DISPATCHES = 32;
@@ -515,7 +517,7 @@ private:
 		RID indirect_buffer;
 	} ssr;
 
-	void _ssr_dispatch(RD::ComputeListID p_compute_list, uint32_t p_mipmap, uint32_t p_width, uint32_t p_height);
+	void _ssr_dispatch(RD::ComputeListID p_compute_list, uint32_t p_dispatch_index, uint32_t p_width, uint32_t p_height);
 
 	/* Subsurface scattering */
 
