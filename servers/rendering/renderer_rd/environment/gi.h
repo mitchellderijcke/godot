@@ -623,10 +623,10 @@ public:
 			// With cascades_per_frame, each cascade updates its probes only while they converge.
 			uint32_t probe_render_pass = 0;
 			uint32_t probe_frames_remaining = 0;
+			uint32_t dynamic_light_render_pass = 0;
 			uint32_t dynamic_light_frames_remaining = 0;
 			uint32_t dynamic_lights_hash = 0;
 			bool probes_updated_this_frame = false;
-			bool probes_updated_last_frame = false;
 		};
 
 		// access to our containers
@@ -695,7 +695,11 @@ public:
 		// After a change, a cascade's probes update for this many histories: with bounce feedback, each
 		// history carries the light one more bounce, so a few let it settle before the probes stop.
 		static constexpr uint32_t PROBE_SETTLE_HISTORIES = 4;
-		void wake_probes(Cascade &p_cascade) const { p_cascade.probe_frames_remaining = history_size * PROBE_SETTLE_HISTORIES; }
+		void wake_probes(Cascade &p_cascade) const;
+		// The probe rays of a cascade reach into the cascades around it, so a change wakes the cascades inside too.
+		void wake_probes_up_to(uint32_t p_cascade);
+		// Updates every part of a cascade's dynamic light once, over the frames it takes to cover them all.
+		void wake_dynamic_light(Cascade &p_cascade) const;
 
 		int32_t cascade_dynamic_light_count[SDFGI::MAX_CASCADES]; //used dynamically
 		RID integrate_sky_uniform_set;

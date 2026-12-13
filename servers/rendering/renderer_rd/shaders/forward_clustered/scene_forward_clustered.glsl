@@ -1699,13 +1699,9 @@ void fragment_shader(in SceneData scene_data) {
 	// The GI buffers, read before the sky's radiance: where they cover a pixel fully, it is not read.
 #ifndef USE_LIGHTMAP
 	bool use_gi_buffers = !sc_use_forward_gi() && bool(instances.data[instance_index].flags & INSTANCE_FLAGS_USE_GI_BUFFERS);
-#else
-	bool use_gi_buffers = false;
-#endif
 	vec4 buffer_ambient = vec4(0.0);
 	vec4 buffer_reflection = vec4(0.0);
 	if (use_gi_buffers) {
-
 		vec2 coord;
 
 		if (implementation_data.gi_upscale_for_msaa) {
@@ -1744,10 +1740,13 @@ void fragment_shader(in SceneData scene_data) {
 		buffer_ambient = textureLod(sampler2D(ambient_buffer, SAMPLER_LINEAR_CLAMP), coord, 0.0);
 		buffer_reflection = textureLod(sampler2D(reflection_buffer, SAMPLER_LINEAR_CLAMP), coord, 0.0);
 #endif // USE_MULTIVIEW
-
 	}
 	bool sky_reflection_needed = !use_gi_buffers || buffer_reflection.a < 1.0;
 	bool sky_ambient_needed = !use_gi_buffers || buffer_ambient.a < 1.0;
+#else // !USE_LIGHTMAP
+	// Lightmapped objects do not use the GI buffers.
+	const bool sky_reflection_needed = true;
+#endif // !USE_LIGHTMAP
 
 	if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP)) {
 #ifdef LIGHT_ANISOTROPY_USED
