@@ -414,8 +414,8 @@ static RID create_clear_texture(const RD::TextureFormat &p_format, const String 
 static const uint32_t sdfgi_frames_to_update_light_table[RSE::ENV_SDFGI_UPDATE_LIGHT_MAX] = { 1, 2, 4, 8, 16 };
 
 void GI::SDFGI::wake_probes(Cascade &p_cascade) const {
-	// Without bounce feedback, the probes settle in one history.
-	p_cascade.probe_frames_remaining = history_size * (bounce_feedback > 0.0 ? PROBE_SETTLE_HISTORIES : 1);
+	uint32_t settle_frames = get_probe_settle_frames(history_size, sdfgi_frames_to_update_light_table[gi->sdfgi_frames_to_update_light], bounce_feedback > 0.0);
+	p_cascade.probe_frames_remaining = MAX(p_cascade.probe_frames_remaining, settle_frames);
 }
 
 void GI::SDFGI::wake_probes_up_to(uint32_t p_cascade) {
@@ -1330,6 +1330,8 @@ void GI::SDFGI::update_light() {
 		if (cascades[i].all_dynamic_lights_dirty || gi->sdfgi_frames_to_update_light == RSE::ENV_SDFGI_UPDATE_LIGHT_IN_1_FRAME) {
 			push_constant.process_offset = 0;
 			push_constant.process_increment = 1;
+			// This covers every cell at once.
+			cascade.dynamic_light_frames_remaining = 0;
 		} else {
 			uint32_t frames_to_update = sdfgi_frames_to_update_light_table[gi->sdfgi_frames_to_update_light];
 
@@ -2037,8 +2039,6 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 			if (idx == SDFGI::MAX_DYNAMIC_LIGHTS) {
 				break;
 			}
-			// Zeroed, as some light types leave fields unset and the hash below reads every byte.
-			lights[idx] = {};
 
 			RID light_instance = p_render_data->sdfgi_update_data->directional_lights->get(j);
 			ERR_CONTINUE(!light_storage->owns_light_instance(light_instance));
@@ -2049,6 +2049,8 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 			if (RSG::light_storage->light_directional_get_sky_mode(light) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
 				continue;
 			}
+			// Zeroed, as some light types leave fields unset and the hash below reads every byte.
+			lights[idx] = {};
 
 			Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z);
 			dir.y *= y_mult;
@@ -2086,8 +2088,6 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 			if (idx == SDFGI::MAX_DYNAMIC_LIGHTS) {
 				break;
 			}
-			// Zeroed, as some light types leave fields unset and the hash below reads every byte.
-			lights[idx] = {};
 
 			RID light_instance = p_render_data->sdfgi_update_data->positional_light_instances[j];
 			ERR_CONTINUE(!light_storage->owns_light_instance(light_instance));
@@ -2104,6 +2104,8 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 			if (!cascade_aabb.intersects(light_aabb)) {
 				continue;
 			}
+			// Zeroed, as some light types leave fields unset and the hash below reads every byte.
+			lights[idx] = {};
 
 			Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z);
 			Vector2 area_size = RSG::light_storage->light_area_get_size(light);

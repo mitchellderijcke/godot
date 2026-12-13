@@ -695,6 +695,15 @@ public:
 		// After a change, a cascade's probes update for this many histories: with bounce feedback, each
 		// history carries the light one more bounce, so a few let it settle before the probes stop.
 		static constexpr uint32_t PROBE_SETTLE_HISTORIES = 4;
+		// The probe updates a change needs, when the dynamic light takes p_light_frames to cover a cascade:
+		// without bounce feedback, a full history after that light is in place; with it, a few histories,
+		// each at least as long as the light takes, as each carries the light one more bounce.
+		static uint32_t get_probe_settle_frames(uint32_t p_history_size, uint32_t p_light_frames, bool p_bounce_feedback) {
+			if (p_bounce_feedback) {
+				return MAX(p_history_size, p_light_frames) * PROBE_SETTLE_HISTORIES;
+			}
+			return p_history_size + p_light_frames - 1;
+		}
 		void wake_probes(Cascade &p_cascade) const;
 		// The probe rays of a cascade reach into the cascades around it, so a change wakes the cascades inside too.
 		void wake_probes_up_to(uint32_t p_cascade);

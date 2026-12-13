@@ -33,6 +33,7 @@
 TEST_FORCE_LINK(test_sdfgi_settings)
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/renderer_rd/environment/gi.h"
 
 namespace TestSDFGISettings {
 
@@ -54,6 +55,44 @@ TEST_CASE("[SDFGI] cascades_per_frame is an integer from 0 to the most cascades"
 	CHECK(property.type == Variant::INT);
 	CHECK(property.hint == PROPERTY_HINT_RANGE);
 	CHECK(property.hint_string == "0,8,1");
+	CHECK(property.hint_string.get_slicec(',', 1).to_int() == int(RendererRD::GI::SDFGI::MAX_CASCADES));
+}
+
+TEST_CASE("[SDFGI] cascades_per_frame is only read at startup") {
+	List<PropertyInfo> properties;
+	ProjectSettings::get_singleton()->get_property_list(&properties);
+	bool found = false;
+	for (const PropertyInfo &property : properties) {
+		if (property.name == CASCADES_PER_FRAME) {
+			found = true;
+			CHECK((property.usage & PROPERTY_USAGE_RESTART_IF_CHANGED) != 0);
+		}
+	}
+	CHECK(found);
+}
+
+TEST_CASE("[SDFGI] Woken probes update until the dynamic light covering them has settled") {
+	using SDFGI = RendererRD::GI::SDFGI;
+	const uint32_t history_sizes[] = { 5, 10, 15, 20, 25, 30 };
+	const uint32_t light_frames[] = { 1, 2, 4, 8, 16 };
+
+	for (uint32_t history_size : history_sizes) {
+		for (uint32_t frames : light_frames) {
+			// The dynamic light updates before the probes in a frame, so after frames - 1 probe updates it
+			// covers the whole cascade, and a full history of probe updates must still follow.
+			uint32_t without_bounce = SDFGI::get_probe_settle_frames(history_size, frames, false);
+			CHECK(without_bounce >= frames - 1 + history_size);
+
+			// With bounce feedback, each settle history must also cover a full sweep of the dynamic light.
+			uint32_t with_bounce = SDFGI::get_probe_settle_frames(history_size, frames, true);
+			CHECK(with_bounce >= MAX(history_size, frames) * SDFGI::PROBE_SETTLE_HISTORIES);
+			CHECK(with_bounce >= without_bounce);
+		}
+	}
+
+	// The defaults: 30 frames to converge and 4 to update lights.
+	CHECK(SDFGI::get_probe_settle_frames(30, 4, false) == 33);
+	CHECK(SDFGI::get_probe_settle_frames(30, 4, true) == 120);
 }
 
 } // namespace TestSDFGISettings
