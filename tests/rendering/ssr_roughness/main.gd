@@ -10,11 +10,16 @@ extends Node3D
 # Each phase renders the same view with SSR on and off and compares:
 # - all strips: the strips at 0.05 and 0.65 reflect the wall; the strips at 0.70, 0.72 and 0.9 are
 #   unchanged by SSR.
-# - all matte: every strip becomes matte and a glossy transparent panel stands in front of the floor.
-#   No opaque pixel can show a reflection now, so SSR must not change the image at all, also not on
-#   the panel, which reads the SSR result of the matte pixels behind it. This phase follows the
-#   reflective one, so reflections left over from the previous frames would show up here.
-# - only the moving strip glossy: it reflects the wall again.
+# - all matte: every strip becomes matte, a glossy transparent panel stands in front of the floor and
+#   a glossy decal lies on it. No opaque pixel can show a reflection now, so SSR must not change the
+#   image at all, also not on the panel or the decal. The decal is glossy only when shading, so it
+#   reads the SSR output although the SSR passes see a matte floor. This phase directly follows the
+#   reflective one with SSR kept on, so reflections left over from the previous frames would show up
+#   on the decal; it checks its first frame and its last, after several frames without a reflective
+#   pixel.
+# - only the moving strip glossy, directly after the matte phase: it reflects the wall again, already
+#   on the first frame.
+# - all matte again in a resized viewport, whose new SSR output must not show on the decal either.
 # The test also fails on any error the engine logs.
 #
 # Run from the repository root with a rendering device (not --headless), using Forward+:
@@ -52,6 +57,7 @@ var _camera: Camera3D
 var _strips: Array[MeshInstance3D] = []
 var _strip_patches: Array[Rect2i] = []
 var _panel: MeshInstance3D
+var _decal: Decal
 var _frame := 0
 
 
@@ -63,8 +69,12 @@ func _ready() -> void:
 	var size := Vector2i(get_viewport().get_visible_rect().size)
 	_check(size.x % 2 == 1 and size.y % 2 == 1, "the viewport has an odd width and height (%d x %d)" % [size.x, size.y])
 	var panel_patch := _patch_center(_panel.position)
+	var decal_patch := _patch_center(_decal.position)
 
 	var all_off := await _render(false)
+	_set_all_matte(true)
+	var matte_off := await _render(false)
+	_set_all_matte(false)
 	var all_on := await _render(true)
 	for i in STRIPS.size():
 		var roughness: float = STRIPS[i][0]
@@ -76,20 +86,34 @@ func _ready() -> void:
 			var minimum := MIN_REFLECTION if roughness == GLOSSY_ROUGHNESS else MIN_FADED_REFLECTION
 			_check(difference.x >= minimum, "the strip at roughness %.2f reflects the wall (mean change %.4f, expected at least %.4f)" % [roughness, difference.x, minimum])
 
-	for strip in _strips:
-		strip.material_override = _floor_material(MATTE_ROUGHNESS)
-	_panel.visible = true
-	var matte_on := await _render(true)
-	var matte_off := await _render(false)
-	_check_match(matte_on, matte_off, panel_patch, "the glossy transparent panel in front of matte surfaces is unchanged by SSR")
-	_check_match(matte_on, matte_off, Rect2i(Vector2i(), matte_on.get_size()), "a scene without glossy opaque surfaces is unchanged by SSR")
+	_set_all_matte(true)
+	var first_matte_on := await _render(true, 1)
+	var matte_on := await _render(true, WARMUP_FRAMES - 1)
+	for matte in [[first_matte_on, "on the first frame after the reflective ones"], [matte_on, "on later frames"]]:
+		_check_match(matte[0], matte_off, panel_patch, "the glossy transparent panel in front of matte surfaces is unchanged by SSR " + matte[1])
+		_check_match(matte[0], matte_off, decal_patch, "the glossy decal on a matte surface is unchanged by SSR " + matte[1])
+		_check_match(matte[0], matte_off, Rect2i(Vector2i(), matte_off.get_size()), "a scene without glossy opaque surfaces is unchanged by SSR " + matte[1])
 
 	_strips[0].material_override = _floor_material(GLOSSY_ROUGHNESS)
 	_panel.visible = false
-	var moving_on := await _render(true)
+	_decal.visible = false
+	var first_moving_on := await _render(true, 1)
+	var moving_on := await _render(true, WARMUP_FRAMES - 1)
 	var moving_off := await _render(false)
+	var first_moving := _patch_difference(first_moving_on, moving_off, _strip_patches[0])
+	_check(first_moving.x >= MIN_REFLECTION, "the moving glossy strip reflects the wall on the first frame after the matte ones (mean change %.4f, expected at least %.4f)" % [first_moving.x, MIN_REFLECTION])
 	var moving := _patch_difference(moving_on, moving_off, _strip_patches[0])
 	_check(moving.x >= MIN_REFLECTION, "the moving glossy strip, the only glossy surface, reflects the wall (mean change %.4f, expected at least %.4f)" % [moving.x, MIN_REFLECTION])
+
+	_set_all_matte(true)
+	var resized_size := Vector2i(size.x - 58, size.y - 54) # Still odd.
+	get_window().size = resized_size
+	var first_resized_on := await _render(true, 1)
+	var resized_on := await _render(true, WARMUP_FRAMES - 1)
+	var resized_off := await _render(false)
+	_check(first_resized_on.get_size() == resized_size, "the viewport is resized to %d x %d on the first frame (got %d x %d)" % [resized_size.x, resized_size.y, first_resized_on.get_size().x, first_resized_on.get_size().y])
+	for resized in [[first_resized_on, "on the first frame"], [resized_on, "on later frames"]]:
+		_check_match(resized[0], resized_off, Rect2i(Vector2i(), resized_off.get_size()), "a resized viewport without glossy opaque surfaces is unchanged by SSR " + resized[1])
 
 	OS.remove_logger(_error_logger)
 	for error in _error_logger.take_errors():
@@ -153,6 +177,29 @@ func _build_scene() -> void:
 	_panel = _add_mesh(panel_mesh, panel_material, Vector3(-1.2, 0.6, 2.0))
 	_panel.visible = false
 
+	# A glossy metal decal where the glossy strip reflects the wall.
+	_decal = Decal.new()
+	_decal.size = Vector3(1.2, 0.5, 1.2)
+	_decal.position = Vector3(FLOOR_LEFT + WIDE_STRIP_WIDTH - NARROW_STRIP_WIDTH * 0.5, 0.0, 1.2)
+	_decal.texture_albedo = _solid_texture(Color(0.5, 0.5, 0.5, 1.0))
+	_decal.texture_orm = _solid_texture(Color(1.0, GLOSSY_ROUGHNESS, 1.0))
+	_decal.visible = false
+	add_child(_decal)
+
+
+# Makes every strip matte and shows the glossy panel and decal, or restores the strips and hides them.
+func _set_all_matte(matte: bool) -> void:
+	for i in STRIPS.size():
+		_strips[i].material_override = _floor_material(MATTE_ROUGHNESS if matte else STRIPS[i][0])
+	_panel.visible = matte
+	_decal.visible = matte
+
+
+func _solid_texture(color: Color) -> ImageTexture:
+	var image := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	return ImageTexture.create_from_image(image)
+
 
 func _floor_material(roughness: float) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
@@ -171,9 +218,9 @@ func _add_mesh(mesh: Mesh, material: Material, position: Vector3) -> MeshInstanc
 	return instance
 
 
-func _render(ssr: bool) -> Image:
+func _render(ssr: bool, frames := WARMUP_FRAMES) -> Image:
 	_env.ssr_enabled = ssr
-	for i in WARMUP_FRAMES:
+	for i in frames:
 		await RenderingServer.frame_post_draw
 	return get_viewport().get_texture().get_image()
 

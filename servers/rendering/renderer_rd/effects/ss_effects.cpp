@@ -1476,12 +1476,20 @@ void SSEffects::ssr_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers,
 
 	if (ssr_half_size) {
 		p_render_buffers->create_texture(RB_SCOPE_SSR, RB_FINAL, p_color_format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, internal_size, view_count);
+
+		if (!p_render_buffers->has_texture(RB_SCOPE_SSR, RB_REFLECTIVE)) {
+			// Whether the previous frame had a reflective pixel. A new output counts as having had one, so the
+			// resolve pass writes it on the first frame.
+			// A float format, as some drivers can only clear storage textures with float values.
+			RID reflective = p_render_buffers->create_texture(RB_SCOPE_SSR, RB_REFLECTIVE, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, Size2i(1, 1), 1);
+			RD::get_singleton()->texture_clear(reflective, Color(1, 1, 1, 1), 0, 1, 0, 1);
+		}
 	}
 }
 
-void SSEffects::_ssr_dispatch(RD::ComputeListID p_compute_list, uint32_t p_mipmap, uint32_t p_width, uint32_t p_height) {
+void SSEffects::_ssr_dispatch(RD::ComputeListID p_compute_list, uint32_t p_dispatch_index, uint32_t p_width, uint32_t p_height) {
 	if (ssr_half_size) {
-		uint32_t offset = (SSR_INDIRECT_HEADER_SIZE + p_mipmap * SSR_INDIRECT_DISPATCH_SIZE) * sizeof(uint32_t);
+		uint32_t offset = (SSR_INDIRECT_HEADER_SIZE + p_dispatch_index * SSR_INDIRECT_DISPATCH_SIZE) * sizeof(uint32_t);
 		RD::get_singleton()->compute_list_dispatch_indirect(p_compute_list, ssr.indirect_buffer, offset);
 	} else {
 		RD::get_singleton()->compute_list_dispatch_threads(p_compute_list, p_width, p_height, 1);
@@ -1525,7 +1533,9 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	if (ssr_half_size) {
-		ERR_FAIL_COND(p_ssr_buffers.mipmaps == 0 || p_ssr_buffers.mipmaps > SSR_INDIRECT_MAX_DISPATCHES);
+		// One dispatch per mipmap, then the resolve pass's.
+		uint32_t dispatch_count = p_ssr_buffers.mipmaps + 1;
+		ERR_FAIL_COND(p_ssr_buffers.mipmaps == 0 || dispatch_count > SSR_INDIRECT_MAX_DISPATCHES);
 
 		if (ssr.indirect_buffer.is_null()) {
 			uint32_t buffer_size = (SSR_INDIRECT_HEADER_SIZE + SSR_INDIRECT_MAX_DISPATCHES * SSR_INDIRECT_DISPATCH_SIZE) * sizeof(uint32_t);
@@ -1541,7 +1551,13 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 			arguments[1] = Math::division_round_up(MAX(1u, uint32_t(p_ssr_buffers.size.height) >> m), 8u);
 			arguments[2] = 1;
 		}
-		RD::get_singleton()->buffer_update(ssr.indirect_buffer, 0, (SSR_INDIRECT_HEADER_SIZE + p_ssr_buffers.mipmaps * SSR_INDIRECT_DISPATCH_SIZE) * sizeof(uint32_t), indirect_data);
+		// The resolve pass runs at full size.
+		Vector2i internal_size = p_render_buffers->get_internal_size();
+		uint32_t *resolve_arguments = &indirect_data[SSR_INDIRECT_HEADER_SIZE + p_ssr_buffers.mipmaps * SSR_INDIRECT_DISPATCH_SIZE];
+		resolve_arguments[0] = Math::division_round_up(uint32_t(internal_size.width), 8u);
+		resolve_arguments[1] = Math::division_round_up(uint32_t(internal_size.height), 8u);
+		resolve_arguments[2] = 1;
+		RD::get_singleton()->buffer_update(ssr.indirect_buffer, 0, (SSR_INDIRECT_HEADER_SIZE + dispatch_count * SSR_INDIRECT_DISPATCH_SIZE) * sizeof(uint32_t), indirect_data);
 
 		RD::get_singleton()->draw_command_begin_label("SSR Downsample");
 
@@ -1593,17 +1609,18 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 
 		{
 			ScreenSpaceReflectionPrepareIndirectPushConstant push_constant = {};
-			push_constant.dispatch_count = p_ssr_buffers.mipmaps;
+			push_constant.dispatch_count = dispatch_count;
 
 			RID prepare_indirect_shader = ssr.prepare_indirect_shader.version_get_shader(ssr.prepare_indirect_shader_version, 0);
 			RD::Uniform u_indirect(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, ssr.indirect_buffer);
+			RD::Uniform u_previous_reflective(RD::UNIFORM_TYPE_IMAGE, 1, p_render_buffers->get_texture(RB_SCOPE_SSR, RB_REFLECTIVE));
 
 			RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
 			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssr.prepare_indirect_pipeline.get_rid());
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(prepare_indirect_shader, 0, u_indirect), 0);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(prepare_indirect_shader, 0, u_indirect, u_previous_reflective), 0);
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
-			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_ssr_buffers.mipmaps, 1, 1);
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, dispatch_count, 1, 1);
 
 			RD::get_singleton()->compute_list_end();
 		}
@@ -1750,9 +1767,10 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 	RD::get_singleton()->draw_command_end_label();
 
 	if (ssr_half_size) {
-		// Unlike the passes before it, the resolve pass always runs: transparent surfaces have no roughness
-		// of their own in the buffer and read its result too, so it must not keep reflections from an
-		// earlier frame. Without reflective pixels, it only writes zeroes.
+		// Opaque pixels the downsample pass does not count as reflective can still read the resolve pass's
+		// output: glossy decals, and MSAA samples other than the one in the normal-roughness buffer. Without
+		// reflective pixels the pass writes zeroes for them, so it runs on the first such frame and on a new
+		// output, and is skipped on the frames after, whose output it would leave the same.
 		RD::get_singleton()->draw_command_begin_label("SSR Resolve");
 
 		RID resolve_shader = ssr.resolve_shader.version_get_shader(ssr.resolve_shader_version, 0);
@@ -1785,7 +1803,7 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(resolve_shader, 0, u_depth, u_normal_roughness, u_depth_half, u_normal_roughness_half, u_ssr, u_mip_level, u_output), 0);
 
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
-			RD::get_singleton()->compute_list_dispatch_threads(compute_list, internal_size.width, internal_size.height, 1);
+			_ssr_dispatch(compute_list, p_ssr_buffers.mipmaps, internal_size.width, internal_size.height);
 
 			RD::get_singleton()->compute_list_end();
 		}
