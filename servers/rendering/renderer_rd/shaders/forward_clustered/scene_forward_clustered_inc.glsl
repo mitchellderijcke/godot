@@ -194,6 +194,12 @@ layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR (1 << 2)
 #define SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR (1 << 3)
 
+// Set when the clusters hold any element of that type. The bits follow ClusterBuilderRD::ElementType.
+#define CLUSTER_ELEMENT_FLAGS_OMNI_LIGHT (1 << 0)
+#define CLUSTER_ELEMENT_FLAGS_SPOT_LIGHT (1 << 1)
+#define CLUSTER_ELEMENT_FLAGS_DECAL (1 << 3)
+#define CLUSTER_ELEMENT_FLAGS_REFLECTION_PROBE (1 << 4)
+
 layout(set = 0, binding = 3, std430) restrict readonly buffer OmniLights {
 	LightData data[];
 }
@@ -326,7 +332,7 @@ struct ImplementationData {
 	uint ss_effects_flags;
 	float ssao_light_affect;
 	float ssao_ao_affect;
-	uint pad1;
+	uint cluster_element_flags;
 
 	mat4 sdf_to_bounds;
 
