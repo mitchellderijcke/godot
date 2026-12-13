@@ -40,7 +40,7 @@ TEST_FORCE_LINK(test_multimesh_indirect)
 #include "servers/rendering/rendering_server.h"
 #include "tests/test_tools.h"
 
-#ifdef LINUXBSD_ENABLED
+#if defined(LINUXBSD_ENABLED) && (defined(ASAN_ENABLED) || defined(LSAN_ENABLED))
 #include <dlfcn.h>
 #endif
 
@@ -49,15 +49,24 @@ namespace TestMultiMeshIndirect {
 // Some Vulkan drivers keep allocations for the lifetime of the process in their static data, such as the
 // L3 cache topology Mesa's lavapipe detects on some processors. The Vulkan loader unloads the driver together with
 // the instance, after which LeakSanitizer reports those allocations as leaks, once for every device these
-// tests create. Keeping the driver loaded until the process exits leaves them reachable.
+// tests create. In sanitizer builds, keeping the driver loaded until the process exits leaves them reachable.
 void keep_driver_loaded(RenderingDevice *p_device) {
-#ifdef LINUXBSD_ENABLED
-	VkDevice vk_device = reinterpret_cast<VkDevice>(p_device->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_LOGICAL_DEVICE));
-	// The loader hands out device functions straight from the driver, apart from a few it wraps itself.
+#if defined(LINUXBSD_ENABLED) && (defined(ASAN_ENABLED) || defined(LSAN_ENABLED))
+	VkDevice vk_device = reinterpret_cast<VkDevice>(static_cast<uintptr_t>(p_device->get_driver_resource(RenderingDevice::DRIVER_RESOURCE_LOGICAL_DEVICE)));
+	if (vk_device == VK_NULL_HANDLE) {
+		return;
+	}
+	// The loader hands out device functions straight from the driver, apart from a few it wraps itself. A device
+	// layer that intercepts this function, such as the validation layer, would be found instead of the driver.
 	PFN_vkVoidFunction driver_function = vkGetDeviceProcAddr(vk_device, "vkQueueWaitIdle");
 	Dl_info info;
-	if (driver_function != nullptr && dladdr(reinterpret_cast<void *>(driver_function), &info) != 0 && info.dli_fname != nullptr) {
-		dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE);
+	if (driver_function == nullptr || dladdr(reinterpret_cast<void *>(driver_function), &info) == 0 || info.dli_fname == nullptr) {
+		return;
+	}
+	// RTLD_NODELETE marks the already loaded driver as never unloaded; the handle itself is not needed.
+	void *handle = dlopen(info.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE);
+	if (handle != nullptr) {
+		dlclose(handle);
 	}
 #endif
 }
