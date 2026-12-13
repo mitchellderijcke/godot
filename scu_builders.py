@@ -437,7 +437,8 @@ def generate_scu_files(max_includes_per_scu):
             "/servers",
             "/servers/rendering",
         ],
-        ["test_macros", "test_main"],
+        # The Vulkan headers declare a `Window` type that conflicts with the `Window` node.
+        ["test_macros", "test_main", "test_multimesh_indirect"],
     )
 
     # Finally change back the path to the calling folder

@@ -1548,7 +1548,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
 
-	if (multimesh->instances == p_instances && multimesh->xform_format == p_transform_format && multimesh->uses_colors == p_use_colors && multimesh->uses_custom_data == p_use_custom_data) {
+	if (multimesh->instances == p_instances && multimesh->xform_format == p_transform_format && multimesh->uses_colors == p_use_colors && multimesh->uses_custom_data == p_use_custom_data && multimesh->indirect == p_use_indirect) {
 		return;
 	}
 
@@ -1581,7 +1581,6 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	multimesh->buffer_set = false;
 
 	multimesh->indirect = p_use_indirect;
-	multimesh->command_buffer = RID();
 
 	//print_line("allocate, elements: " + itos(p_instances) + " 2D: " + itos(p_transform_format == RSE::MULTIMESH_TRANSFORM_2D) + " colors " + itos(multimesh->uses_colors) + " data " + itos(multimesh->uses_custom_data) + " stride " + itos(multimesh->stride_cache) + " total size " + itos(multimesh->stride_cache * multimesh->instances));
 	multimesh->data_cache = Vector<float>();
@@ -1598,7 +1597,34 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 		multimesh->buffer = RD::get_singleton()->storage_buffer_create(buffer_size);
 	}
 
+	// The mesh may have been set before this allocation, and set_mesh() returns early when it is set again.
+	_multimesh_update_command_buffer(multimesh, multimesh->indirect ? mesh_owner.get_or_null(multimesh->mesh) : nullptr);
+
 	multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MULTIMESH);
+}
+
+void MeshStorage::_multimesh_update_command_buffer(MultiMesh *multimesh, const Mesh *p_mesh) {
+	if (multimesh->command_buffer.is_valid()) {
+		RD::get_singleton()->free_rid(multimesh->command_buffer);
+		multimesh->command_buffer = RID();
+	}
+
+	if (p_mesh == nullptr || p_mesh->surface_count == 0) {
+		return;
+	}
+
+	// Keep the instance count set by multimesh_set_visible_instances(), which returns early when it is set again.
+	const uint32_t instance_count = MAX(multimesh->visible_instances, 0);
+
+	Vector<uint8_t> command_data;
+	command_data.resize_initialized(sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE * p_mesh->surface_count);
+	uint32_t *commands = reinterpret_cast<uint32_t *>(command_data.ptrw());
+	for (uint32_t i = 0; i < p_mesh->surface_count; i++) {
+		commands[i * INDIRECT_MULTIMESH_COMMAND_STRIDE] = mesh_surface_get_vertices_drawn_count(p_mesh->surfaces[i]);
+		commands[i * INDIRECT_MULTIMESH_COMMAND_STRIDE + 1] = instance_count;
+	}
+
+	multimesh->command_buffer = RD::get_singleton()->storage_buffer_create(command_data.size(), command_data, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 }
 
 void MeshStorage::_multimesh_enable_motion_vectors(MultiMesh *multimesh) {
@@ -1669,31 +1695,15 @@ void MeshStorage::_multimesh_set_mesh(RID p_multimesh, RID p_mesh) {
 	if (multimesh->mesh == p_mesh) {
 		return;
 	}
-	multimesh->mesh = p_mesh;
 
 	if (multimesh->indirect) {
-		Mesh *mesh = mesh_owner.get_or_null(p_mesh);
-		ERR_FAIL_NULL(mesh);
-		if (mesh->surface_count > 0) {
-			if (multimesh->command_buffer.is_valid()) {
-				RD::get_singleton()->free_rid(multimesh->command_buffer);
-			}
-
-			Vector<uint8_t> newVector;
-			newVector.resize_initialized(sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE * mesh->surface_count);
-
-			for (uint32_t i = 0; i < mesh->surface_count; i++) {
-				uint32_t count = mesh_surface_get_vertices_drawn_count(mesh->surfaces[i]);
-				newVector.set(i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE, static_cast<uint8_t>(count));
-				newVector.set(i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE + 1, static_cast<uint8_t>(count >> 8));
-				newVector.set(i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE + 2, static_cast<uint8_t>(count >> 16));
-				newVector.set(i * sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE + 3, static_cast<uint8_t>(count >> 24));
-			}
-
-			RID newBuffer = RD::get_singleton()->storage_buffer_create(sizeof(uint32_t) * INDIRECT_MULTIMESH_COMMAND_STRIDE * mesh->surface_count, newVector, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-			multimesh->command_buffer = newBuffer;
-		}
+		const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+		ERR_FAIL_COND(p_mesh.is_valid() && mesh == nullptr);
+		// Clearing the mesh frees the command buffer.
+		_multimesh_update_command_buffer(multimesh, mesh);
 	}
+
+	multimesh->mesh = p_mesh;
 
 	if (multimesh->instances == 0) {
 		return;
