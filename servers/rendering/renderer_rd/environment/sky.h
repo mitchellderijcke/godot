@@ -269,6 +269,8 @@ public:
 		int processing_layer = 0;
 		Sky *dirty_list = nullptr;
 		float baked_exposure = 1.0;
+		// Counts the updates of the radiance octmap, for those that read it to tell when it changed.
+		uint32_t radiance_version = 0;
 
 		// State to track when radiance octmap needs updating.
 		SkyMaterialData *prev_material = nullptr;

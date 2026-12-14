@@ -411,6 +411,23 @@ static RID create_clear_texture(const RD::TextureFormat &p_format, const String 
 	return texture;
 }
 
+static const uint32_t sdfgi_frames_to_update_light_table[RSE::ENV_SDFGI_UPDATE_LIGHT_MAX] = { 1, 2, 4, 8, 16 };
+
+void GI::SDFGI::wake_probes(Cascade &p_cascade) const {
+	uint32_t settle_frames = get_probe_settle_frames(history_size, sdfgi_frames_to_update_light_table[gi->sdfgi_frames_to_update_light], bounce_feedback > 0.0);
+	p_cascade.probe_frames_remaining = MAX(p_cascade.probe_frames_remaining, settle_frames);
+}
+
+void GI::SDFGI::wake_probes_up_to(uint32_t p_cascade) {
+	for (uint32_t i = 0; i <= p_cascade && i < cascades.size(); i++) {
+		wake_probes(cascades[i]);
+	}
+}
+
+void GI::SDFGI::wake_dynamic_light(Cascade &p_cascade) const {
+	p_cascade.dynamic_light_frames_remaining = MAX(p_cascade.dynamic_light_frames_remaining, sdfgi_frames_to_update_light_table[gi->sdfgi_frames_to_update_light]);
+}
+
 void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_requested_history_size, GI *p_gi) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
@@ -569,6 +586,7 @@ void GI::SDFGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_re
 		cascade.position = probe_pos * probe_cells;
 
 		cascade.dirty_regions = SDFGI::Cascade::DIRTY_ALL;
+		wake_probes(cascade);
 
 		base_cell_size *= 2.0;
 
@@ -1247,9 +1265,28 @@ void GI::SDFGI::update(RID p_env, const Vector3 &p_world_position) {
 }
 
 void GI::SDFGI::update_light() {
+	// With cascades_per_frame, a cascade's dynamic light updates only after it was woken, for the frames
+	// it takes to cover all of it: after its lights or geometry changed, and with bounce feedback, after
+	// its probes updated.
+	bool amortized = gi->sdfgi_cascades_per_frame > 0;
+	LocalVector<bool> updates;
+	updates.resize(cascades.size());
+	bool any_update = false;
+	for (uint32_t i = 0; i < cascades.size(); i++) {
+		const SDFGI::Cascade &cascade = cascades[i];
+		updates[i] = !amortized || cascade.all_dynamic_lights_dirty || cascade.dynamic_light_frames_remaining > 0;
+		any_update = any_update || updates[i];
+	}
+	if (!any_update) {
+		return;
+	}
+
 	RD::get_singleton()->draw_command_begin_label("SDFGI Update Dynamic Light");
 
 	for (uint32_t i = 0; i < cascades.size(); i++) {
+		if (!updates[i]) {
+			continue;
+		}
 		RD::get_singleton()->buffer_copy(cascades[i].solid_cell_dispatch_buffer_storage, cascades[i].solid_cell_dispatch_buffer_call, 0, 0, sizeof(uint32_t) * 4);
 	}
 
@@ -1280,23 +1317,30 @@ void GI::SDFGI::update_light() {
 	}
 
 	for (uint32_t i = 0; i < cascades.size(); i++) {
+		if (!updates[i]) {
+			continue;
+		}
 		SDFGI::Cascade &cascade = cascades[i];
+		if (cascade.dynamic_light_frames_remaining > 0) {
+			cascade.dynamic_light_frames_remaining--;
+		}
 		push_constant.light_count = cascade_dynamic_light_count[i];
 		push_constant.cascade = i;
 
 		if (cascades[i].all_dynamic_lights_dirty || gi->sdfgi_frames_to_update_light == RSE::ENV_SDFGI_UPDATE_LIGHT_IN_1_FRAME) {
 			push_constant.process_offset = 0;
 			push_constant.process_increment = 1;
+			// This covers every cell at once.
+			cascade.dynamic_light_frames_remaining = 0;
 		} else {
-			static const uint32_t frames_to_update_table[RSE::ENV_SDFGI_UPDATE_LIGHT_MAX] = {
-				1, 2, 4, 8, 16
-			};
+			uint32_t frames_to_update = sdfgi_frames_to_update_light_table[gi->sdfgi_frames_to_update_light];
 
-			uint32_t frames_to_update = frames_to_update_table[gi->sdfgi_frames_to_update_light];
-
-			push_constant.process_offset = RSG::rasterizer->get_frame_number() % frames_to_update;
+			// As a cascade skips frames, it keeps its own count, so its updates cover every part of it in turn.
+			uint32_t pass = amortized ? cascade.dynamic_light_render_pass : uint32_t(RSG::rasterizer->get_frame_number());
+			push_constant.process_offset = pass % frames_to_update;
 			push_constant.process_increment = frames_to_update;
 		}
+		cascade.dynamic_light_render_pass++;
 		cascades[i].all_dynamic_lights_dirty = false;
 
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, cascade.sdf_direct_light_dynamic_uniform_set, 0);
@@ -1309,8 +1353,6 @@ void GI::SDFGI::update_light() {
 }
 
 void GI::SDFGI::update_probes(RID p_env, SkyRD::Sky *p_sky) {
-	RD::get_singleton()->draw_command_begin_label("SDFGI Update Probes");
-
 	SDFGIShader::IntegratePushConstant push_constant;
 	push_constant.grid_size[1] = cascade_size;
 	push_constant.grid_size[2] = cascade_size;
@@ -1390,11 +1432,72 @@ void GI::SDFGI::update_probes(RID p_env, SkyRD::Sky *p_sky) {
 
 	render_pass++;
 
+	// With cascades_per_frame, only cascades whose probes still converge update, at most that many a frame:
+	// those furthest from converging first, then in turn. A change of the sky they read wakes them all.
+	LocalVector<uint32_t> updated;
+	if (gi->sdfgi_cascades_per_frame > 0) {
+		uint32_t sky_hash = hash_murmur3_one_32(push_constant.sky_flags);
+		if (push_constant.sky_flags != 0) {
+			if (p_sky != nullptr) {
+				sky_hash = hash_murmur3_one_64(p_sky->radiance.get_id(), sky_hash);
+				sky_hash = hash_murmur3_one_32(p_sky->radiance_version, sky_hash);
+			}
+			sky_hash = hash_murmur3_one_float(push_constant.sky_energy, sky_hash);
+			for (int i = 0; i < 3; i++) {
+				sky_hash = hash_murmur3_one_float(push_constant.sky_color_or_orientation[i], sky_hash);
+			}
+		}
+		sky_hash = hash_murmur3_one_32(push_constant.ray_count, sky_hash);
+		sky_hash = hash_murmur3_one_float(push_constant.ray_bias, sky_hash);
+		sky_hash = hash_murmur3_one_float(push_constant.y_mult, sky_hash);
+		sky_hash = hash_murmur3_one_float(push_constant.sky_irradiance_border_size[0], sky_hash);
+		sky_hash = hash_murmur3_one_32(push_constant.store_ambient_texture, sky_hash);
+		if (sky_hash != probe_sky_hash) {
+			probe_sky_hash = sky_hash;
+			for (SDFGI::Cascade &cascade : cascades) {
+				wake_probes(cascade);
+			}
+		}
+		for (SDFGI::Cascade &cascade : cascades) {
+			cascade.probes_updated_this_frame = false;
+		}
+		while (updated.size() < gi->sdfgi_cascades_per_frame) {
+			int64_t best = -1;
+			for (uint32_t k = 0; k < cascades.size(); k++) {
+				uint32_t i = (probe_cascade_cursor + k) % cascades.size();
+				if (cascades[i].probe_frames_remaining > 0 && !cascades[i].probes_updated_this_frame && (best < 0 || cascades[i].probe_frames_remaining > cascades[best].probe_frames_remaining)) {
+					best = i;
+				}
+			}
+			if (best < 0) {
+				break;
+			}
+			cascades[best].probes_updated_this_frame = true;
+			updated.push_back(best);
+		}
+		if (updated.is_empty()) {
+			return;
+		}
+		probe_cascade_cursor = (updated[updated.size() - 1] + 1) % cascades.size();
+	} else {
+		for (uint32_t i = 0; i < cascades.size(); i++) {
+			updated.push_back(i);
+		}
+	}
+
+	RD::get_singleton()->draw_command_begin_label("SDFGI Update Probes");
+
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi->sdfgi_shader.integrate_pipeline[SDFGIShader::INTEGRATE_MODE_PROCESS].get_rid());
 
 	int32_t probe_divisor = cascade_size / SDFGI::PROBE_DIVISOR;
-	for (uint32_t i = 0; i < cascades.size(); i++) {
+	for (uint32_t i : updated) {
+		if (gi->sdfgi_cascades_per_frame > 0) {
+			// Each cascade keeps its own place in its probe history, as it skips frames.
+			push_constant.history_index = cascades[i].probe_render_pass % history_size;
+			cascades[i].probe_render_pass++;
+			cascades[i].probe_frames_remaining--;
+		}
 		push_constant.cascade = i;
 		push_constant.world_offset[0] = cascades[i].position.x / probe_divisor;
 		push_constant.world_offset[1] = cascades[i].position.y / probe_divisor;
@@ -1412,6 +1515,20 @@ void GI::SDFGI::update_probes(RID p_env, SkyRD::Sky *p_sky) {
 }
 
 void GI::SDFGI::store_probes() {
+	// With cascades_per_frame, only the cascades whose probes updated this frame store them. With bounce
+	// feedback, their dynamic light then reads the new probes, so it updates once more all over.
+	bool amortized = gi->sdfgi_cascades_per_frame > 0;
+	bool any_stored = !amortized;
+	for (SDFGI::Cascade &cascade : cascades) {
+		if (cascade.probes_updated_this_frame && bounce_feedback > 0.0) {
+			wake_dynamic_light(cascade);
+		}
+		any_stored = any_stored || cascade.probes_updated_this_frame;
+	}
+	if (!any_stored) {
+		return;
+	}
+
 	RD::get_singleton()->draw_command_begin_label("SDFGI Store Probes");
 
 	SDFGIShader::IntegratePushConstant push_constant;
@@ -1443,6 +1560,13 @@ void GI::SDFGI::store_probes() {
 	push_constant.image_size[1] *= SDFGI::LIGHTPROBE_OCT_SIZE;
 
 	for (uint32_t i = 0; i < cascades.size(); i++) {
+		if (amortized) {
+			if (!cascades[i].probes_updated_this_frame) {
+				continue;
+			}
+			cascades[i].probes_updated_this_frame = false;
+			push_constant.history_index = cascades[i].probe_render_pass % history_size;
+		}
 		push_constant.cascade = i;
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, cascades[i].integrate_uniform_set, 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, gi->sdfgi_shader.integrate_default_sky_uniform_set, 1);
@@ -1925,6 +2049,8 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 			if (RSG::light_storage->light_directional_get_sky_mode(light) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
 				continue;
 			}
+			// Zeroed, as some light types leave fields unset and the hash below reads every byte.
+			lights[idx] = {};
 
 			Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z);
 			dir.y *= y_mult;
@@ -1978,6 +2104,8 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 			if (!cascade_aabb.intersects(light_aabb)) {
 				continue;
 			}
+			// Zeroed, as some light types leave fields unset and the hash below reads every byte.
+			lights[idx] = {};
 
 			Vector3 dir = -light_transform.basis.get_column(Vector3::AXIS_Z);
 			Vector2 area_size = RSG::light_storage->light_area_get_size(light);
@@ -2057,11 +2185,29 @@ void GI::SDFGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_r
 			idx++;
 		}
 
-		if (idx > 0) {
-			RD::get_singleton()->buffer_update(cascade.lights_buffer, 0, idx * sizeof(SDFGIShader::Light), lights);
+		cascade_dynamic_light_count[i] = idx;
+
+		bool lights_changed = true;
+		if (gi->sdfgi_cascades_per_frame > 0) {
+			// New dynamic lights, or lights that changed, wake the cascade's light update and its probes.
+			uint32_t lights_hash = hash_murmur3_one_32(idx);
+			lights_hash = hash_murmur3_one_float(bounce_feedback, lights_hash);
+			lights_hash = hash_murmur3_one_float(cascade.baked_exposure_normalization, lights_hash);
+			lights_hash = hash_murmur3_one_32(gi->sdfgi_frames_to_update_light, lights_hash);
+			if (idx > 0) {
+				lights_hash = hash_murmur3_buffer(lights, idx * sizeof(SDFGIShader::Light), lights_hash);
+			}
+			lights_changed = lights_hash != cascade.dynamic_lights_hash || cascade.all_dynamic_lights_dirty;
+			if (lights_changed) {
+				cascade.dynamic_lights_hash = lights_hash;
+				wake_dynamic_light(cascade);
+				wake_probes_up_to(i);
+			}
 		}
 
-		cascade_dynamic_light_count[i] = idx;
+		if (idx > 0 && lights_changed) {
+			RD::get_singleton()->buffer_update(cascade.lights_buffer, 0, idx * sizeof(SDFGIShader::Light), lights);
+		}
 	}
 }
 
@@ -2116,6 +2262,11 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 
 		cascades[cascade].all_dynamic_lights_dirty = true;
 		cascades[cascade].baked_exposure_normalization = p_exposure_normalization;
+		// The probes and shadows of the cascades inside also trace through this one's new geometry.
+		wake_probes_up_to(cascade);
+		for (int j = 0; j < cascade; j++) {
+			wake_dynamic_light(cascades[j]);
+		}
 
 		push_constant.grid_size = cascade_size;
 		push_constant.cascade = cascade;
@@ -2197,8 +2348,9 @@ void GI::SDFGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p_
 
 				RD::get_singleton()->compute_list_add_barrier(compute_list);
 
-				if (bounce_feedback > 0.0) {
+				if (bounce_feedback > 0.0 || gi->sdfgi_cascades_per_frame > 0) {
 					//multibounce requires this to be stored so direct light can read from it
+					//with cascades_per_frame, store_probes() may not store this cascade this frame
 
 					RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi->sdfgi_shader.integrate_pipeline[SDFGIShader::INTEGRATE_MODE_STORE].get_rid());
 
@@ -2443,6 +2595,7 @@ void GI::SDFGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderScen
 		ERR_CONTINUE(p_cascade_indices[i] >= cascades.size());
 
 		SDFGI::Cascade &cc = cascades[p_cascade_indices[i]];
+		wake_probes_up_to(p_cascade_indices[i]);
 
 		{ //fill light buffer
 
@@ -3530,6 +3683,7 @@ GI::GI() {
 	sdfgi_ray_count = RSE::EnvironmentSDFGIRayCount(CLAMP(int32_t(GLOBAL_GET("rendering/global_illumination/sdfgi/probe_ray_count")), 0, int32_t(RSE::ENV_SDFGI_RAY_COUNT_MAX - 1)));
 	sdfgi_frames_to_converge = RSE::EnvironmentSDFGIFramesToConverge(CLAMP(int32_t(GLOBAL_GET("rendering/global_illumination/sdfgi/frames_to_converge")), 0, int32_t(RSE::ENV_SDFGI_CONVERGE_MAX - 1)));
 	sdfgi_frames_to_update_light = RSE::EnvironmentSDFGIFramesToUpdateLight(CLAMP(int32_t(GLOBAL_GET("rendering/global_illumination/sdfgi/frames_to_update_lights")), 0, int32_t(RSE::ENV_SDFGI_UPDATE_LIGHT_MAX - 1)));
+	sdfgi_cascades_per_frame = CLAMP(int32_t(GLOBAL_GET("rendering/global_illumination/sdfgi/cascades_per_frame")), 0, int32_t(SDFGI::MAX_CASCADES));
 }
 
 GI::~GI() {

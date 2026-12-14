@@ -619,6 +619,14 @@ public:
 			float baked_exposure_normalization = 1.0;
 
 			bool all_dynamic_lights_dirty = true;
+
+			// With cascades_per_frame, each cascade updates its probes only while they converge.
+			uint32_t probe_render_pass = 0;
+			uint32_t probe_frames_remaining = 0;
+			uint32_t dynamic_light_render_pass = 0;
+			uint32_t dynamic_light_frames_remaining = 0;
+			uint32_t dynamic_lights_hash = 0;
+			bool probes_updated_this_frame = false;
 		};
 
 		// access to our containers
@@ -681,6 +689,26 @@ public:
 
 		uint32_t version = 0;
 		uint32_t render_pass = 0;
+		// With cascades_per_frame, the next cascade to consider and what the probes last saw of the sky.
+		uint32_t probe_cascade_cursor = 0;
+		uint32_t probe_sky_hash = 0;
+		// After a change, a cascade's probes update for this many histories: with bounce feedback, each
+		// history carries the light one more bounce, so a few let it settle before the probes stop.
+		static constexpr uint32_t PROBE_SETTLE_HISTORIES = 4;
+		// The probe updates a change needs, when the dynamic light takes p_light_frames to cover a cascade:
+		// without bounce feedback, a full history after that light is in place; with it, a few histories,
+		// each at least as long as the light takes, as each carries the light one more bounce.
+		static uint32_t get_probe_settle_frames(uint32_t p_history_size, uint32_t p_light_frames, bool p_bounce_feedback) {
+			if (p_bounce_feedback) {
+				return MAX(p_history_size, p_light_frames) * PROBE_SETTLE_HISTORIES;
+			}
+			return p_history_size + p_light_frames - 1;
+		}
+		void wake_probes(Cascade &p_cascade) const;
+		// The probe rays of a cascade reach into the cascades around it, so a change wakes the cascades inside too.
+		void wake_probes_up_to(uint32_t p_cascade);
+		// Updates every part of a cascade's dynamic light once, over the frames it takes to cover them all.
+		void wake_dynamic_light(Cascade &p_cascade) const;
 
 		int32_t cascade_dynamic_light_count[SDFGI::MAX_CASCADES]; //used dynamically
 		RID integrate_sky_uniform_set;
@@ -708,6 +736,8 @@ public:
 	RSE::EnvironmentSDFGIRayCount sdfgi_ray_count = RSE::ENV_SDFGI_RAY_COUNT_16;
 	RSE::EnvironmentSDFGIFramesToConverge sdfgi_frames_to_converge = RSE::ENV_SDFGI_CONVERGE_IN_30_FRAMES;
 	RSE::EnvironmentSDFGIFramesToUpdateLight sdfgi_frames_to_update_light = RSE::ENV_SDFGI_UPDATE_LIGHT_IN_4_FRAMES;
+	// Most cascades whose probes update in a frame; 0 updates every cascade every frame.
+	uint32_t sdfgi_cascades_per_frame = 0;
 
 	float sdfgi_solid_cell_ratio = 0.25;
 	Vector3 sdfgi_debug_probe_pos;
