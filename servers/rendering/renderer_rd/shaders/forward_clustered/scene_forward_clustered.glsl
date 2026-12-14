@@ -2222,11 +2222,12 @@ void fragment_shader(in SceneData scene_data) {
 			ambient_light += ssil.rgb * albedo.rgb;
 		}
 
-		// Process SSR. The fade below removes it from materials with a roughness of 0.7 or more,
-		// so skip its texture reads there.
-		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR) && roughness < 0.7) {
-			bool resolve_ssr = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR);
-
+		// Process SSR. The fade below removes it from materials with a roughness of 0.7 or more, and a
+		// non-metal with no specular has an f0 and f90 of 0, which zero the reflection later; so skip its
+		// texture reads there. Half size SSR leaves its buffer all zeroes on a frame without a reflective
+		// pixel, so skip them on such a frame too.
+		bool resolve_ssr = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR);
+		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR) && roughness < 0.7 && (metallic != 0.0 || specular != 0.0) && (resolve_ssr || texelFetch(sampler2D(ssr_reflective_buffer, SAMPLER_NEAREST_CLAMP), ivec2(0), 0).r != 0.0)) {
 			float ssr_mip_level = 0.0;
 			if (resolve_ssr) {
 #ifdef USE_MULTIVIEW

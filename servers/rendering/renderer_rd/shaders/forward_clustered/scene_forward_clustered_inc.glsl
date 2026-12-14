@@ -485,6 +485,8 @@ layout(set = 1, binding = 34) uniform texture2D ssil_buffer;
 layout(set = 1, binding = 35) uniform texture2D ssr_buffer;
 layout(set = 1, binding = 36) uniform texture2D ssr_mip_level_buffer;
 #endif // USE_MULTIVIEW
+// 1x1, shared by all views: 0 when no pixel of this frame may show a half size SSR reflection.
+layout(set = 1, binding = 37) uniform texture2D ssr_reflective_buffer;
 
 #endif
 

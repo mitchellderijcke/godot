@@ -3786,6 +3786,17 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.append_id(texture);
 		uniforms.push_back(u);
 	}
+	{
+		RD::Uniform u;
+		u.binding = 37;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+
+		// Whether any pixel of this frame may show a half size SSR reflection; white (yes) otherwise.
+		RID ssr_reflective = (rb_data.is_valid() && rb_data->ss_effects_data.ssr.half_size && rb->has_texture(RB_SCOPE_SSR, RB_REFLECTIVE)) ? rb->get_texture(RB_SCOPE_SSR, RB_REFLECTIVE) : RID();
+		RID texture = ssr_reflective.is_valid() ? ssr_reflective : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+		u.append_id(texture);
+		uniforms.push_back(u);
+	}
 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.default_shader_rd, RENDER_PASS_UNIFORM_SET, uniforms);
 }
