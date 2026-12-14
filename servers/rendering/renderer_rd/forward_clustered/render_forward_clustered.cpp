@@ -2168,6 +2168,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, RID(), samplers, depth_prepass_uniform_buffer_index);
 
+		// Every reader of the depth texture before the opaque pass resolves it here or in resolve_gi() below; when it does not,
+		// the depth resolved after the transparent pass must be kept up to date (see PostTransparentDepthReaders).
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || ce_pre_opaque_resolved_depth || ce_post_shadows_resolved_depth || ce_post_opaque_resolved_depth;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
@@ -2496,7 +2498,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (rb_data.is_valid() && use_msaa) {
 		PostTransparentDepthReaders depth_readers;
-		depth_readers.next_frame = !depth_pre_pass;
+		// An opaque stencil material forces a pre-pass on this frame only, so key on the project setting.
+		depth_readers.next_frame = !(GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/enable") && depth_framebuffer.is_valid());
 		depth_readers.temporal = using_taa || using_upscaling;
 		depth_readers.depth_of_field = RSG::camera_attributes->camera_attributes_uses_dof(p_render_data->camera_attributes);
 		depth_readers.compositor_effect = ce_post_transparent_resolved_depth;

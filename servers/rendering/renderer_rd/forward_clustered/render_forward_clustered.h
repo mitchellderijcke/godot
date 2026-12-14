@@ -822,7 +822,7 @@ public:
 
 	// What reads the MSAA depth resolved after the transparent pass.
 	struct PostTransparentDepthReaders {
-		bool next_frame = false; // Without a depth pre-pass, the next frame's screen-space effects read it before resolving it again.
+		bool next_frame = false; // When the project has the depth pre-pass disabled, the next frame's screen-space effects read it before resolving it again.
 		bool temporal = false; // TAA or upscaling.
 		bool depth_of_field = false;
 		bool compositor_effect = false;
