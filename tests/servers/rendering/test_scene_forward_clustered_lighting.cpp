@@ -89,7 +89,7 @@ int decal_check[CLUSTER_ELEMENT_FLAGS_DECAL == %d ? 1 : -1];
 	CHECK_MESSAGE(compiles(RenderingDeviceCommons::SHADER_STAGE_FRAGMENT, sources[RenderingDeviceCommons::SHADER_STAGE_FRAGMENT] + check, error), error);
 }
 
-TEST_CASE("[SceneForwardClustered] The scene shader reads the positional light and reflection probe specializations from their bits") {
+TEST_CASE("[SceneForwardClustered] The scene shader reads the positional light, reflection probe and forward VoxelGI specializations from their bits") {
 	using ShaderSpecialization = RendererSceneRenderImplementation::SceneShaderForwardClustered::ShaderSpecialization;
 	const Vector<String> sources = build_color_pass_sources("");
 	REQUIRE(sources.size() == RenderingDeviceCommons::SHADER_STAGE_MAX);
@@ -104,6 +104,46 @@ TEST_CASE("[SceneForwardClustered] The scene shader reads the positional light a
 	specialization.cluster_has_reflection_probe = true;
 	CHECK(specialization.packed_1 == 1u << 7);
 	CHECK(fragment.contains("boolsc_cluster_has_reflection_probe(){return((sc_packed_1()>>7)&1U)!=0;}"));
+
+	specialization = {};
+	specialization.use_forward_voxel_gi = true;
+	CHECK(specialization.packed_1 == 1u << 8);
+	CHECK(fragment.contains("boolsc_use_forward_voxel_gi(){return((sc_packed_1()>>8)&1U)!=0;}"));
+	CHECK(fragment.contains("if(sc_use_forward_voxel_gi()&&bool(instances.data[instance_index].flags&INSTANCE_FLAGS_USE_VOXEL_GI))"));
+}
+
+TEST_CASE("[SceneForwardClustered] VoxelGI in view adds pipelines only for shaded forward GI materials") {
+	using SceneShaderForwardClustered = RendererSceneRenderImplementation::SceneShaderForwardClustered;
+	using ShaderSpecialization = SceneShaderForwardClustered::ShaderSpecialization;
+
+	// Returns the specialization a material gets, as {packed_0, packed_1}.
+	const auto specialization_for = [](bool p_unshaded, bool p_uses_forward_gi, bool p_voxel_gi_in_view) {
+		ShaderSpecialization specialization = {};
+		SceneShaderForwardClustered::set_forward_gi(specialization, p_unshaded, p_uses_forward_gi, p_voxel_gi_in_view);
+		return Vector2i(specialization.packed_0, specialization.packed_1);
+	};
+
+	ShaderSpecialization forward_gi = {};
+	forward_gi.use_forward_gi = true;
+	ShaderSpecialization forward_voxel_gi = forward_gi;
+	forward_voxel_gi.use_forward_voxel_gi = true;
+
+	SUBCASE("A shaded forward GI material compiles VoxelGI only while VoxelGI is in view") {
+		CHECK(specialization_for(false, true, true) == Vector2i(forward_voxel_gi.packed_0, forward_voxel_gi.packed_1));
+		CHECK(specialization_for(false, true, false) == Vector2i(forward_gi.packed_0, forward_gi.packed_1));
+	}
+
+	SUBCASE("Other materials keep one pipeline whether VoxelGI is in view or not") {
+		for (const bool unshaded : { false, true }) {
+			for (const bool uses_forward_gi : { false, true }) {
+				if (!unshaded && uses_forward_gi) {
+					continue;
+				}
+				CHECK(specialization_for(unshaded, uses_forward_gi, true) == specialization_for(unshaded, uses_forward_gi, false));
+				CHECK(specialization_for(unshaded, uses_forward_gi, true) == Vector2i());
+			}
+		}
+	}
 }
 
 TEST_CASE("[SceneForwardClustered] The color pass compiles with each material feature that keeps directional shadows on back faces") {

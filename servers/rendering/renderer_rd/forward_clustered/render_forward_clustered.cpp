@@ -423,6 +423,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		pipeline_specialization.multimesh_format_2d = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D);
 		pipeline_specialization.multimesh_has_color = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR);
 		pipeline_specialization.multimesh_has_custom_data = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA);
+		// The base specialization carries whether VoxelGI is in view; only shaded forward GI color pipelines keep it
+		// (see set_forward_gi() below), so every other pipeline, including the depth pre-pass, stays the same.
+		pipeline_specialization.use_forward_voxel_gi = false;
 
 		if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 			if (shader->unshaded) {
@@ -443,8 +446,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			case PASS_MODE_COLOR: {
 				if (element_info.uses_lightmap) {
 					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
-				} else if (!shader->unshaded) {
-					pipeline_specialization.use_forward_gi = element_info.uses_forward_gi;
+				} else {
+					SceneShaderForwardClustered::set_forward_gi(pipeline_specialization, shader->unshaded, element_info.uses_forward_gi, p_params->base_specialization.use_forward_voxel_gi);
 				}
 
 				if constexpr ((p_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) != 0) {
@@ -2130,6 +2133,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
 	base_specialization.use_depth_fog = p_render_data->environment.is_valid() && environment_get_fog_mode(p_render_data->environment) == RSE::EnvironmentFogMode::ENV_FOG_MODE_DEPTH;
+	// Without VoxelGI instances, forward GI materials compile without the VoxelGI cone tracing.
+	base_specialization.use_forward_voxel_gi = p_render_data->voxel_gi_instances->size() > 0;
 
 	bool using_ssao = depth_pre_pass && !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssao_enabled(p_render_data->environment);
 

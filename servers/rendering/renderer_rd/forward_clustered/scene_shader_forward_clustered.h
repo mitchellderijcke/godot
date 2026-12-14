@@ -130,11 +130,19 @@ public:
 				uint32_t cluster_has_area_light : 1;
 				uint32_t cluster_has_positional_light : 1;
 				uint32_t cluster_has_reflection_probe : 1;
+				uint32_t use_forward_voxel_gi : 1;
 			};
 		};
 
 		uint32_t packed_2;
 	};
+
+	// Sets the forward GI bits of a color pass pipeline. Unshaded materials read no GI, and only forward GI reads
+	// VoxelGI, so VoxelGI in view adds pipelines for shaded forward GI materials alone.
+	static void set_forward_gi(ShaderSpecialization &r_specialization, bool p_unshaded, bool p_uses_forward_gi, bool p_voxel_gi_in_view) {
+		r_specialization.use_forward_gi = p_uses_forward_gi && !p_unshaded;
+		r_specialization.use_forward_voxel_gi = r_specialization.use_forward_gi && p_voxel_gi_in_view;
+	}
 
 	struct UbershaderConstants {
 		union {
