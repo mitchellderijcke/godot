@@ -1478,10 +1478,11 @@ void SSEffects::ssr_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers,
 		p_render_buffers->create_texture(RB_SCOPE_SSR, RB_FINAL, p_color_format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, internal_size, view_count);
 
 		if (!p_render_buffers->has_texture(RB_SCOPE_SSR, RB_REFLECTIVE)) {
-			// Whether the previous frame had a reflective pixel. A new output counts as having had one, so the
-			// resolve pass writes it on the first frame.
+			// Whether the frame had a reflective pixel. The prepare indirect pass reads it for the previous
+			// frame and writes it for the current one; the scene shader then skips its SSR reads when it is 0.
+			// A new output counts as having had one, so the resolve pass writes it on the first frame.
 			// A float format, as some drivers can only clear storage textures with float values.
-			RID reflective = p_render_buffers->create_texture(RB_SCOPE_SSR, RB_REFLECTIVE, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, Size2i(1, 1), 1);
+			RID reflective = p_render_buffers->create_texture(RB_SCOPE_SSR, RB_REFLECTIVE, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT, RD::TEXTURE_SAMPLES_1, Size2i(1, 1), 1);
 			RD::get_singleton()->texture_clear(reflective, Color(1, 1, 1, 1), 0, 1, 0, 1);
 		}
 	}

@@ -13,12 +13,17 @@ extends Node3D
 # - all matte: every strip becomes matte, a glossy transparent panel stands in front of the floor and
 #   a glossy decal lies on it. No opaque pixel can show a reflection now, so SSR must not change the
 #   image at all, also not on the panel or the decal. The decal is glossy only when shading, so it
-#   reads the SSR output although the SSR passes see a matte floor. This phase directly follows the
-#   reflective one with SSR kept on, so reflections left over from the previous frames would show up
-#   on the decal; it checks its first frame and its last, after several frames without a reflective
-#   pixel.
+#   would read the SSR output although the SSR passes see a matte floor; on a frame without a
+#   reflective pixel the opaque pass skips that read. This phase directly follows the reflective one
+#   with SSR kept on, so reflections left over from the previous frames would show up on the decal;
+#   it checks its first frame and its last, after several frames without a reflective pixel.
 # - only the moving strip glossy, directly after the matte phase: it reflects the wall again, already
-#   on the first frame.
+#   on the first frame, so the opaque pass must not skip the SSR read on a frame that has a reflective
+#   pixel again.
+# - non-metal floor, the strip at 0.05 with the default specular and the strip at 0.9 made glossy
+#   but with no specular: the first reflects the wall, the second is unchanged by SSR.
+# - all strips with full size SSR, which has no reflective flag to skip by: the same checks as the
+#   first phase.
 # - all matte again in a resized viewport, whose new SSR output must not show on the decal either.
 # The test also fails on any error the engine logs.
 #
@@ -47,6 +52,8 @@ const PATCH_SIZE := 9
 # reflection fades out, so 0.65 shows about half of it, blurred.
 const MIN_REFLECTION := 0.05
 const MIN_FADED_REFLECTION := 0.01
+# A non-metal reflects a few percent of the light head-on and more at grazing angles.
+const MIN_DIELECTRIC_REFLECTION := 0.01
 # Pixels SSR must not touch may differ by at most one 8-bit level.
 const MATCH_TOLERANCE := 1.0 / 255.0
 
@@ -76,15 +83,7 @@ func _ready() -> void:
 	var matte_off := await _render(false)
 	_set_all_matte(false)
 	var all_on := await _render(true)
-	for i in STRIPS.size():
-		var roughness: float = STRIPS[i][0]
-		var difference := _patch_difference(all_on, all_off, _strip_patches[i])
-		print("Strip at roughness %.2f, mean change from SSR: %.4f" % [roughness, difference.x])
-		if not STRIPS[i][1]:
-			_check_match(all_on, all_off, _strip_patches[i], "the strip at roughness %.2f is unchanged by SSR" % roughness)
-		else:
-			var minimum := MIN_REFLECTION if roughness == GLOSSY_ROUGHNESS else MIN_FADED_REFLECTION
-			_check(difference.x >= minimum, "the strip at roughness %.2f reflects the wall (mean change %.4f, expected at least %.4f)" % [roughness, difference.x, minimum])
+	_check_strips(all_on, all_off, "")
 
 	_set_all_matte(true)
 	var first_matte_on := await _render(true, 1)
@@ -104,6 +103,22 @@ func _ready() -> void:
 	_check(first_moving.x >= MIN_REFLECTION, "the moving glossy strip reflects the wall on the first frame after the matte ones (mean change %.4f, expected at least %.4f)" % [first_moving.x, MIN_REFLECTION])
 	var moving := _patch_difference(moving_on, moving_off, _strip_patches[0])
 	_check(moving.x >= MIN_REFLECTION, "the moving glossy strip, the only glossy surface, reflects the wall (mean change %.4f, expected at least %.4f)" % [moving.x, MIN_REFLECTION])
+
+	_strips[0].material_override = _floor_material(GLOSSY_ROUGHNESS, 0.0)
+	_strips[STRIPS.size() - 1].material_override = _floor_material(GLOSSY_ROUGHNESS, 0.0, 0.0)
+	var dielectric_on := await _render(true)
+	var dielectric_off := await _render(false)
+	var dielectric := _patch_difference(dielectric_on, dielectric_off, _strip_patches[0])
+	print("Glossy non-metal strip, mean change from SSR: %.4f" % dielectric.x)
+	_check(dielectric.x >= MIN_DIELECTRIC_REFLECTION, "the glossy non-metal strip reflects the wall (mean change %.4f, expected at least %.4f)" % [dielectric.x, MIN_DIELECTRIC_REFLECTION])
+	_check_match(dielectric_on, dielectric_off, _strip_patches[STRIPS.size() - 1], "the glossy non-metal strip without specular is unchanged by SSR")
+
+	RenderingServer.environment_set_ssr_half_size(false)
+	_set_all_matte(false)
+	var full_size_off := await _render(false)
+	var full_size_on := await _render(true)
+	_check_strips(full_size_on, full_size_off, " with full size SSR")
+	RenderingServer.environment_set_ssr_half_size(true)
 
 	_set_all_matte(true)
 	var resized_size := Vector2i(size.x - 58, size.y - 54) # Still odd.
@@ -201,10 +216,11 @@ func _solid_texture(color: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(image)
 
 
-func _floor_material(roughness: float) -> StandardMaterial3D:
+func _floor_material(roughness: float, metallic := 1.0, specular := 0.5) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color(0.5, 0.5, 0.5)
-	material.metallic = 1.0
+	material.metallic = metallic
+	material.metallic_specular = specular
 	material.roughness = roughness
 	return material
 
@@ -243,6 +259,19 @@ func _patch_difference(a: Image, b: Image, rect: Rect2i) -> Vector2:
 				total += difference
 				largest = maxf(largest, difference)
 	return Vector2(total / (rect.get_area() * 3), largest)
+
+
+# Checks that SSR shows on the strips under the roughness cutoff and on no other strip.
+func _check_strips(on: Image, off: Image, variant: String) -> void:
+	for i in STRIPS.size():
+		var roughness: float = STRIPS[i][0]
+		var difference := _patch_difference(on, off, _strip_patches[i])
+		print("Strip at roughness %.2f%s, mean change from SSR: %.4f" % [roughness, variant, difference.x])
+		if not STRIPS[i][1]:
+			_check_match(on, off, _strip_patches[i], "the strip at roughness %.2f is unchanged by SSR%s" % [roughness, variant])
+		else:
+			var minimum := MIN_REFLECTION if roughness == GLOSSY_ROUGHNESS else MIN_FADED_REFLECTION
+			_check(difference.x >= minimum, "the strip at roughness %.2f reflects the wall%s (mean change %.4f, expected at least %.4f)" % [roughness, variant, difference.x, minimum])
 
 
 func _check_match(a: Image, b: Image, rect: Rect2i, description: String) -> void:
