@@ -37,6 +37,7 @@ TEST_FORCE_LINK(test_scene_forward_clustered_lighting)
 #if defined(RD_ENABLED) && defined(MODULE_GLSLANG_ENABLED)
 
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
+#include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl.gen.h"
 
 #include "modules/glslang/shader_compile.h"
@@ -83,6 +84,23 @@ int reflection_probe_check[CLUSTER_ELEMENT_FLAGS_REFLECTION_PROBE == %d ? 1 : -1
 			1 << ClusterBuilderRD::ELEMENT_TYPE_OMNI_LIGHT, 1 << ClusterBuilderRD::ELEMENT_TYPE_SPOT_LIGHT, 1 << ClusterBuilderRD::ELEMENT_TYPE_DECAL, 1 << ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE);
 	String error;
 	CHECK_MESSAGE(compiles(RenderingDeviceCommons::SHADER_STAGE_FRAGMENT, sources[RenderingDeviceCommons::SHADER_STAGE_FRAGMENT] + check, error), error);
+}
+
+TEST_CASE("[SceneForwardClustered] The scene shader reads the positional light and reflection probe specializations from their bits") {
+	using ShaderSpecialization = RendererSceneRenderImplementation::SceneShaderForwardClustered::ShaderSpecialization;
+	const Vector<String> sources = build_color_pass_sources("");
+	REQUIRE(sources.size() == RenderingDeviceCommons::SHADER_STAGE_MAX);
+	const String &fragment = sources[RenderingDeviceCommons::SHADER_STAGE_FRAGMENT];
+
+	ShaderSpecialization specialization = {};
+	specialization.cluster_has_positional_light = true;
+	CHECK(specialization.packed_1 == 1u << 6);
+	CHECK(fragment.contains("bool sc_cluster_has_positional_light() {\n\treturn ((sc_packed_1() >> 6) & 1U) != 0;"));
+
+	specialization = {};
+	specialization.cluster_has_reflection_probe = true;
+	CHECK(specialization.packed_1 == 1u << 7);
+	CHECK(fragment.contains("bool sc_cluster_has_reflection_probe() {\n\treturn ((sc_packed_1() >> 7) & 1U) != 0;"));
 }
 
 TEST_CASE("[SceneForwardClustered] The color pass compiles with each material feature that keeps directional shadows on back faces") {

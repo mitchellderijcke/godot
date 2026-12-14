@@ -146,6 +146,14 @@ bool sc_cluster_has_area_light() {
 	return ((sc_packed_1() >> 5) & 1U) != 0;
 }
 
+bool sc_cluster_has_positional_light() {
+	return ((sc_packed_1() >> 6) & 1U) != 0;
+}
+
+bool sc_cluster_has_reflection_probe() {
+	return ((sc_packed_1() >> 7) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
