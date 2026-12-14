@@ -1718,6 +1718,20 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 	}
 }
 
+RenderForwardClustered::PreTransparentDepthResolve RenderForwardClustered::get_pre_transparent_depth_resolve(bool p_transparent_reads_depth, bool p_read_before_transparent, bool p_has_depth_texture) {
+	if (p_transparent_reads_depth && !p_read_before_transparent && p_has_depth_texture) {
+		return PRE_TRANSPARENT_DEPTH_RESOLVE_BACK_DEPTH;
+	}
+	if (p_transparent_reads_depth || p_read_before_transparent) {
+		return PRE_TRANSPARENT_DEPTH_RESOLVE_DEPTH_TEXTURE;
+	}
+	return PRE_TRANSPARENT_DEPTH_RESOLVE_NONE;
+}
+
+bool RenderForwardClustered::needs_post_transparent_depth_resolve(const PostTransparentDepthReaders &p_readers) {
+	return p_readers.next_frame || p_readers.temporal || p_readers.depth_of_field || p_readers.compositor_effect || p_readers.depth_override || p_readers.debug_draw;
+}
+
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
 	scene_state.used_uniform_buffer_count = 0;
 
@@ -2125,6 +2139,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool ce_post_shadows_resolved_depth = use_msaa && _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SHADOWS);
 	bool ce_post_opaque_resolved_depth = use_msaa && _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE);
 	bool ce_pre_transparent_resolved_depth = use_msaa && _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT);
+	bool ce_post_sky_resolved_depth = use_msaa && _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_SKY);
+	bool ce_post_transparent_resolved_depth = use_msaa && _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT);
 
 	bool debug_voxelgis = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_ALBEDO || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_LIGHTING || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_VOXEL_GI_EMISSION;
 	bool debug_sdfgi_probes = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SDFGI_PROBES;
@@ -2157,6 +2173,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, RID(), samplers, depth_prepass_uniform_buffer_index);
 
+		// Every reader of the depth texture before the opaque pass resolves it here or in resolve_gi() below; when it does not,
+		// the depth resolved after the transparent pass must be kept up to date (see PostTransparentDepthReaders).
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || ce_pre_opaque_resolved_depth || ce_post_shadows_resolved_depth || ce_post_opaque_resolved_depth;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization);
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
@@ -2346,6 +2364,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 	}
 
+	PreTransparentDepthResolve depth_resolve = PRE_TRANSPARENT_DEPTH_RESOLVE_NONE;
 	if (use_msaa) {
 		RENDER_TIMESTAMP("Resolve MSAA");
 
@@ -2360,7 +2379,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 
-		if (scene_state.used_depth_texture || scene_state.used_normal_texture || using_separate_specular || ce_needs_normal_roughness || ce_pre_transparent_resolved_depth) {
+		bool read_before_transparent = scene_state.used_normal_texture || using_separate_specular || ce_needs_normal_roughness || ce_post_sky_resolved_depth || ce_pre_transparent_resolved_depth;
+		depth_resolve = get_pre_transparent_depth_resolve(scene_state.used_depth_texture, read_before_transparent, rb->has_depth_texture());
+		if (depth_resolve == PRE_TRANSPARENT_DEPTH_RESOLVE_BACK_DEPTH) {
+			_render_buffers_ensure_depth_texture(p_render_data);
+			RD::get_singleton()->draw_command_begin_label("Resolve Depth Texture");
+			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH, v, 0), rb->get_internal_size(), texture_multisamples[msaa]);
+			}
+			RD::get_singleton()->draw_command_end_label();
+		} else if (depth_resolve == PRE_TRANSPARENT_DEPTH_RESOLVE_DEPTH_TEXTURE) {
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
 			}
@@ -2420,7 +2448,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		_render_buffers_ensure_depth_texture(p_render_data);
 
-		if (scene_state.used_depth_texture) {
+		if (scene_state.used_depth_texture && depth_resolve != PRE_TRANSPARENT_DEPTH_RESOLVE_BACK_DEPTH) {
 			// Copy depth texture to backbuffer so we can read from it
 			_render_buffers_copy_depth_texture(p_render_data);
 		}
@@ -2474,10 +2502,21 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RD::get_singleton()->draw_command_begin_label("Resolve");
 
 	if (rb_data.is_valid() && use_msaa) {
+		PostTransparentDepthReaders depth_readers;
+		// An opaque stencil material forces a pre-pass on this frame only, so key on the project setting.
+		depth_readers.next_frame = !(GLOBAL_GET_CACHED(bool, "rendering/driver/depth_prepass/enable") && depth_framebuffer.is_valid());
+		depth_readers.temporal = using_taa || using_upscaling;
+		depth_readers.depth_of_field = RSG::camera_attributes->camera_attributes_uses_dof(p_render_data->camera_attributes);
+		depth_readers.compositor_effect = ce_post_transparent_resolved_depth;
+		depth_readers.depth_override = rb->get_render_target().is_valid() && RendererRD::TextureStorage::get_singleton()->render_target_get_override_depth(rb->get_render_target()).is_valid();
+		depth_readers.debug_draw = get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
+		bool resolve_depth_buffer = needs_post_transparent_depth_resolve(depth_readers);
 		bool resolve_velocity_buffer = (using_taa || using_upscaling || ce_needs_motion_vectors) && rb->has_velocity_buffer(true);
 		for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 			RD::get_singleton()->texture_resolve_multisample(rb->get_color_msaa(v), rb->get_internal_texture(v));
-			resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+			if (resolve_depth_buffer) {
+				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
+			}
 
 			if (resolve_velocity_buffer) {
 				RD::get_singleton()->texture_resolve_multisample(rb->get_velocity_buffer(true, v), rb->get_velocity_buffer(false, v));

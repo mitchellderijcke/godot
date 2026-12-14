@@ -29,7 +29,7 @@
 			[/codeblock]
 		</member>
 		<member name="access_resolved_depth" type="bool" setter="set_access_resolved_depth" getter="get_access_resolved_depth">
-			If [code]true[/code] and MSAA is enabled, this will trigger a depth buffer resolve before the effect is run.
+			If [code]true[/code] and MSAA is enabled, this will trigger a depth buffer resolve before the effect is run. When MSAA is enabled, the resolved depth buffer is only guaranteed to be up to date for effects that enable this.
 			[b]Note:[/b] In [method _render_callback], to access the resolved buffer use:
 			[codeblock]
 			var render_scene_buffers = render_data.get_render_scene_buffers()

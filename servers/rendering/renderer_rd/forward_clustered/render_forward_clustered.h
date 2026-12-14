@@ -810,6 +810,27 @@ protected:
 public:
 	static RenderForwardClustered *get_singleton() { return singleton; }
 
+	// Where the MSAA depth is resolved before the transparent pass.
+	enum PreTransparentDepthResolve {
+		PRE_TRANSPARENT_DEPTH_RESOLVE_NONE,
+		// Read before the transparent pass; transparent shaders that read depth sample a copy in the back depth texture.
+		PRE_TRANSPARENT_DEPTH_RESOLVE_DEPTH_TEXTURE,
+		// Only transparent shaders read it, so it is resolved straight into the back depth texture they sample.
+		PRE_TRANSPARENT_DEPTH_RESOLVE_BACK_DEPTH,
+	};
+	static PreTransparentDepthResolve get_pre_transparent_depth_resolve(bool p_transparent_reads_depth, bool p_read_before_transparent, bool p_has_depth_texture);
+
+	// What reads the MSAA depth resolved after the transparent pass.
+	struct PostTransparentDepthReaders {
+		bool next_frame = false; // When the project has the depth pre-pass disabled, the next frame's screen-space effects read it before resolving it again.
+		bool temporal = false; // TAA or upscaling.
+		bool depth_of_field = false;
+		bool compositor_effect = false;
+		bool depth_override = false;
+		bool debug_draw = false;
+	};
+	static bool needs_post_transparent_depth_resolve(const PostTransparentDepthReaders &p_readers);
+
 	ClusterBuilderSharedDataRD *get_cluster_builder_shared() { return &cluster_builder_shared; }
 	RendererRD::SSEffects *get_ss_effects() { return ss_effects; }
 
