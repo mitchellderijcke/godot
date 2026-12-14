@@ -146,6 +146,14 @@ bool sc_cluster_has_area_light() {
 	return ((sc_packed_1() >> 5) & 1U) != 0;
 }
 
+bool sc_cluster_has_positional_light() {
+	return ((sc_packed_1() >> 6) & 1U) != 0;
+}
+
+bool sc_cluster_has_reflection_probe() {
+	return ((sc_packed_1() >> 7) & 1U) != 0;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
@@ -198,7 +206,6 @@ layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 #define CLUSTER_ELEMENT_FLAGS_OMNI_LIGHT (1 << 0)
 #define CLUSTER_ELEMENT_FLAGS_SPOT_LIGHT (1 << 1)
 #define CLUSTER_ELEMENT_FLAGS_DECAL (1 << 3)
-#define CLUSTER_ELEMENT_FLAGS_REFLECTION_PROBE (1 << 4)
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer OmniLights {
 	LightData data[];

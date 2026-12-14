@@ -554,7 +554,7 @@ void vertex_shader(vec3 vertex_input,
 	uint cluster_offset = (implementation_data.cluster_width * cluster_pos.y + cluster_pos.x) * (implementation_data.max_cluster_element_count_div_32 + 32);
 	uint cluster_z = uint(clamp((-vertex_interp.z / scene_data.z_far) * 32.0, 0.0, 31.0));
 
-	if (bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_OMNI_LIGHT)) { //omni lights
+	if (sc_cluster_has_positional_light() && bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_OMNI_LIGHT)) { //omni lights
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -589,7 +589,7 @@ void vertex_shader(vec3 vertex_input,
 		}
 	}
 
-	if (bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_SPOT_LIGHT)) { //spot lights
+	if (sc_cluster_has_positional_light() && bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_SPOT_LIGHT)) { //spot lights
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
 		uint item_min;
@@ -1796,6 +1796,13 @@ void fragment_shader(in SceneData scene_data) {
 #if defined(CUSTOM_RADIANCE_USED)
 	indirect_specular_light = mix(indirect_specular_light, custom_radiance.rgb, custom_radiance.a);
 #endif
+#ifndef USE_LIGHTMAP
+	// Nothing below changes it while the GI buffers are used (they rule out forward GI), so the buffer's
+	// reflection is mixed in now, freeing it early.
+	if (use_gi_buffers) {
+		indirect_specular_light = mix(indirect_specular_light, buffer_reflection.rgb, buffer_reflection.a);
+	}
+#endif
 
 #ifndef USE_LIGHTMAP
 	//lightmap overrides everything
@@ -1826,6 +1833,11 @@ void fragment_shader(in SceneData scene_data) {
 #endif // USE_LIGHTMAP
 #if defined(CUSTOM_IRRADIANCE_USED)
 	ambient_light = mix(ambient_light, custom_irradiance.rgb, custom_irradiance.a);
+#endif
+#ifndef USE_LIGHTMAP
+	if (use_gi_buffers) {
+		ambient_light = mix(ambient_light, buffer_ambient.rgb, buffer_ambient.a);
+	}
 #endif
 
 #ifdef LIGHT_CLEARCOAT_USED
@@ -2046,10 +2058,6 @@ void fragment_shader(in SceneData scene_data) {
 		ambient_light = amb_accum.rgb;
 	}
 
-	if (use_gi_buffers) {
-		ambient_light = mix(ambient_light, buffer_ambient.rgb, buffer_ambient.a);
-		indirect_specular_light = mix(indirect_specular_light, buffer_reflection.rgb, buffer_reflection.a);
-	}
 #endif // !USE_LIGHTMAP
 
 	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO)) {
@@ -2063,7 +2071,7 @@ void fragment_shader(in SceneData scene_data) {
 	}
 
 	// Without reflection probes the light below stays as it is.
-	if (bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_REFLECTION_PROBE)) { // process reflections
+	if (sc_cluster_has_reflection_probe()) { // process reflections
 
 		vec4 reflection_accum = vec4(0.0, 0.0, 0.0, 0.0);
 		vec4 ambient_accum = vec4(0.0, 0.0, 0.0, 0.0);
@@ -2746,7 +2754,7 @@ void fragment_shader(in SceneData scene_data) {
 	}
 
 #ifndef USE_VERTEX_LIGHTING
-	if (bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_OMNI_LIGHT)) { //omni lights
+	if (sc_cluster_has_positional_light() && bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_OMNI_LIGHT)) { //omni lights
 
 		uint cluster_omni_offset = cluster_offset;
 
@@ -2807,7 +2815,7 @@ void fragment_shader(in SceneData scene_data) {
 		}
 	}
 
-	if (bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_SPOT_LIGHT)) { //spot lights
+	if (sc_cluster_has_positional_light() && bool(implementation_data.cluster_element_flags & CLUSTER_ELEMENT_FLAGS_SPOT_LIGHT)) { //spot lights
 
 		uint cluster_spot_offset = cluster_offset + implementation_data.cluster_type_size;
 
