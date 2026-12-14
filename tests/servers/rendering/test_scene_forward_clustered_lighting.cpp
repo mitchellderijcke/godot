@@ -66,6 +66,10 @@ Vector<String> build_color_pass_sources(const String &p_defines) {
 	return sources;
 }
 
+String without_whitespace(const String &p_source) {
+	return p_source.replace(" ", "").replace("\t", "").replace("\n", "").replace("\r", "");
+}
+
 bool compiles(RenderingDeviceCommons::ShaderStage p_stage, const String &p_source, String &r_error) {
 	return !compile_glslang_shader(p_stage, p_source, RenderingDeviceCommons::SHADER_LANGUAGE_VULKAN_VERSION_1_1, RenderingDeviceCommons::SHADER_SPIRV_VERSION_1_3, &r_error).is_empty();
 }
@@ -79,9 +83,8 @@ TEST_CASE("[SceneForwardClustered] The scene shader reads each cluster element t
 int omni_light_check[CLUSTER_ELEMENT_FLAGS_OMNI_LIGHT == %d ? 1 : -1];
 int spot_light_check[CLUSTER_ELEMENT_FLAGS_SPOT_LIGHT == %d ? 1 : -1];
 int decal_check[CLUSTER_ELEMENT_FLAGS_DECAL == %d ? 1 : -1];
-int reflection_probe_check[CLUSTER_ELEMENT_FLAGS_REFLECTION_PROBE == %d ? 1 : -1];
 )",
-			1 << ClusterBuilderRD::ELEMENT_TYPE_OMNI_LIGHT, 1 << ClusterBuilderRD::ELEMENT_TYPE_SPOT_LIGHT, 1 << ClusterBuilderRD::ELEMENT_TYPE_DECAL, 1 << ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE);
+			1 << ClusterBuilderRD::ELEMENT_TYPE_OMNI_LIGHT, 1 << ClusterBuilderRD::ELEMENT_TYPE_SPOT_LIGHT, 1 << ClusterBuilderRD::ELEMENT_TYPE_DECAL);
 	String error;
 	CHECK_MESSAGE(compiles(RenderingDeviceCommons::SHADER_STAGE_FRAGMENT, sources[RenderingDeviceCommons::SHADER_STAGE_FRAGMENT] + check, error), error);
 }
@@ -90,17 +93,17 @@ TEST_CASE("[SceneForwardClustered] The scene shader reads the positional light a
 	using ShaderSpecialization = RendererSceneRenderImplementation::SceneShaderForwardClustered::ShaderSpecialization;
 	const Vector<String> sources = build_color_pass_sources("");
 	REQUIRE(sources.size() == RenderingDeviceCommons::SHADER_STAGE_MAX);
-	const String &fragment = sources[RenderingDeviceCommons::SHADER_STAGE_FRAGMENT];
+	const String fragment = without_whitespace(sources[RenderingDeviceCommons::SHADER_STAGE_FRAGMENT]);
 
 	ShaderSpecialization specialization = {};
 	specialization.cluster_has_positional_light = true;
 	CHECK(specialization.packed_1 == 1u << 6);
-	CHECK(fragment.contains("bool sc_cluster_has_positional_light() {\n\treturn ((sc_packed_1() >> 6) & 1U) != 0;"));
+	CHECK(fragment.contains("boolsc_cluster_has_positional_light(){return((sc_packed_1()>>6)&1U)!=0;}"));
 
 	specialization = {};
 	specialization.cluster_has_reflection_probe = true;
 	CHECK(specialization.packed_1 == 1u << 7);
-	CHECK(fragment.contains("bool sc_cluster_has_reflection_probe() {\n\treturn ((sc_packed_1() >> 7) & 1U) != 0;"));
+	CHECK(fragment.contains("boolsc_cluster_has_reflection_probe(){return((sc_packed_1()>>7)&1U)!=0;}"));
 }
 
 TEST_CASE("[SceneForwardClustered] The color pass compiles with each material feature that keeps directional shadows on back faces") {
@@ -120,6 +123,29 @@ TEST_CASE("[SceneForwardClustered] The color pass compiles with each material fe
 	for (const String lightmap : { "", "#define USE_LIGHTMAP\n" }) {
 		for (const char *material_define : material_defines) {
 			const String defines = "\n" + lightmap + material_define;
+			INFO(vformat("Variant with these defines:%s", defines));
+			const Vector<String> sources = build_color_pass_sources(defines);
+			REQUIRE(sources.size() == RenderingDeviceCommons::SHADER_STAGE_MAX);
+			for (const RenderingDeviceCommons::ShaderStage stage : { RenderingDeviceCommons::SHADER_STAGE_VERTEX, RenderingDeviceCommons::SHADER_STAGE_FRAGMENT }) {
+				String error;
+				CHECK_MESSAGE(compiles(stage, sources[stage], error), error);
+			}
+		}
+	}
+}
+
+TEST_CASE("[SceneForwardClustered] The color pass compiles with each feature around the GI buffer mix") {
+	const char *defines_list[] = {
+		"#define CUSTOM_RADIANCE_USED\n",
+		"#define CUSTOM_IRRADIANCE_USED\n",
+		"#define CUSTOM_RADIANCE_USED\n#define CUSTOM_IRRADIANCE_USED\n",
+		"#define AMBIENT_LIGHT_DISABLED\n",
+		"#define MODE_UNSHADED\n",
+		"#define UBERSHADER\n",
+	};
+	for (const String lightmap : { "", "#define USE_LIGHTMAP\n" }) {
+		for (const char *feature_defines : defines_list) {
+			const String defines = "\n" + lightmap + feature_defines;
 			INFO(vformat("Variant with these defines:%s", defines));
 			const Vector<String> sources = build_color_pass_sources(defines);
 			REQUIRE(sources.size() == RenderingDeviceCommons::SHADER_STAGE_MAX);

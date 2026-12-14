@@ -425,14 +425,15 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		pipeline_specialization.multimesh_has_custom_data = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA);
 
 		if constexpr (p_pass_mode == PASS_MODE_COLOR) {
-			pipeline_specialization.use_light_soft_shadows = element_info.uses_softshadow;
-			pipeline_specialization.use_light_projector = element_info.uses_projector;
-			pipeline_specialization.use_directional_soft_shadows = p_params->use_directional_soft_shadow;
 			if (shader->unshaded) {
-				// Unshaded materials read no lights or probes: one pipeline serves every scene.
+				// Unshaded materials read no lights, probes or GI, so these bits stay 0: one pipeline serves every scene.
 				pipeline_specialization.cluster_has_area_light = false;
 				pipeline_specialization.cluster_has_positional_light = false;
 				pipeline_specialization.cluster_has_reflection_probe = false;
+			} else {
+				pipeline_specialization.use_light_soft_shadows = element_info.uses_softshadow;
+				pipeline_specialization.use_light_projector = element_info.uses_projector;
+				pipeline_specialization.use_directional_soft_shadows = p_params->use_directional_soft_shadow;
 			}
 		}
 
@@ -442,7 +443,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			case PASS_MODE_COLOR: {
 				if (element_info.uses_lightmap) {
 					pipeline_key.color_pass_flags |= SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP;
-				} else {
+				} else if (!shader->unshaded) {
 					pipeline_specialization.use_forward_gi = element_info.uses_forward_gi;
 				}
 
@@ -2217,7 +2218,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		// Unlike decals, these loops cost the whole shader registers even when skipped, so a pipeline
 		// without them is compiled.
 		base_specialization.cluster_has_positional_light = (cluster_element_flags & ((1u << ClusterBuilderRD::ELEMENT_TYPE_OMNI_LIGHT) | (1u << ClusterBuilderRD::ELEMENT_TYPE_SPOT_LIGHT))) != 0;
-		base_specialization.cluster_has_reflection_probe = (cluster_element_flags & (1u << ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE)) != 0;
+		base_specialization.cluster_has_reflection_probe = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_REFLECTION_PROBE) != 0;
 	}
 
 	RENDER_TIMESTAMP("Render Opaque Pass");
