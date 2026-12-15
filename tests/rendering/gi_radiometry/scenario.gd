@@ -17,6 +17,14 @@ const SDFGI_SUN_LUX := 10.0 * PI
 const SDFGI_SUN_ENERGY := 1.0
 const VOXEL_GI_SUN_LUX := 4.0 * PI
 const VOXEL_GI_SUN_ENERGY := 4.0
+const LOW_SUN_ELEVATION := deg_to_rad(45.0)
+# The directional light's transform is scaled, which must not change its light.
+const SUN_SCALE := Vector3(2, 2, 2)
+# A black ceiling above positional lights: the light's shadow ray must stop at the light. It is far
+# enough above the light (several cells) to stay out of the shadow ray's soft-shadow range.
+const CEILING_HEIGHT_ABOVE_LIGHT := 4.0
+# The gradient sky's radiance is max(0, Y) of the view direction.
+const GRADIENT_SKY_SHADER := "shader_type sky;\nvoid sky() {\n\tCOLOR = vec3(max(EYEDIR.y, 0.0));\n}\n"
 # Positional lights: the lumens give the same direct light as the non-physical energy.
 const POSITIONAL_ENERGY := 32.0
 const LUMENS_PER_ENERGY := {
@@ -31,29 +39,32 @@ const SAMPLE_FRAMES := 60
 const PATCH_SIZE := 16
 
 var gi := "sdfgi" # "sdfgi" or "voxelgi".
-var light := "sun" # "sun", "sky", "omni", "spot" or "area".
+var light := "sun" # "sun", "low_sun", "sky", "gradient_sky", "omni", "spot" or "area".
 var bake_mode := Light3D.BAKE_DYNAMIC
+var y_scale := Environment.SDFGI_Y_SCALE_100_PERCENT
 var physical := false
 
 var _env: Environment
 var _voxel_gi: VoxelGI
 var _camera: Camera3D
 var _light_color_mean := 1.0
+var _sun: Light3D
 # Each view: name, eye, target, and either `expected` (a reference radiance) or `reference` (the
 # name of another view whose radiance, times `factor`, is the reference).
 var _views: Array[Dictionary] = []
 
 
-func _init(p_gi: String, p_light: String, p_bake_mode: Light3D.BakeMode) -> void:
+func _init(p_gi: String, p_light: String, p_bake_mode: Light3D.BakeMode, p_y_scale: Environment.SDFGIYScale) -> void:
 	gi = p_gi
 	light = p_light
 	bake_mode = p_bake_mode
+	y_scale = p_y_scale
 	physical = ProjectSettings.get_setting("rendering/lights_and_shadows/use_physical_light_units")
 
 
 func _ready() -> void:
 	_add_environment()
-	if light != "sky":
+	if not _is_sky():
 		_add_ground()
 	_add_light()
 	_add_panels()
@@ -77,6 +88,15 @@ func _add_environment() -> void:
 	_env.background_mode = Environment.BG_COLOR
 	# The sky scenario sees a uniform unit radiance in every direction; the others see black.
 	_env.background_color = Color.WHITE if light == "sky" else Color.BLACK
+	if light == "gradient_sky":
+		var shader := Shader.new()
+		shader.code = GRADIENT_SKY_SHADER
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		_env.background_mode = Environment.BG_SKY
+		_env.background_intensity = 1.0 # Physical light units: 1 nit for a sky color of 1.
+		_env.sky = Sky.new()
+		_env.sky.sky_material = material
 	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_env.ambient_light_color = Color.BLACK
 	_env.ambient_light_energy = 0.0
@@ -86,7 +106,7 @@ func _add_environment() -> void:
 		_env.sdfgi_enabled = true
 		_env.sdfgi_use_occlusion = false
 		_env.sdfgi_bounce_feedback = 0.0 # A single bounce keeps the expected values exact.
-		_env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_100_PERCENT
+		_env.sdfgi_y_scale = y_scale
 		_env.sdfgi_min_cell_size = 0.4
 		_env.sdfgi_cascades = 4
 	var world_environment := WorldEnvironment.new()
@@ -108,9 +128,9 @@ func _add_ground() -> void:
 func _add_light() -> void:
 	var node: Light3D
 	match light:
-		"sky":
+		"sky", "gradient_sky":
 			return
-		"sun":
+		"sun", "low_sun":
 			node = DirectionalLight3D.new()
 			if physical:
 				node.light_intensity_lux = SDFGI_SUN_LUX if gi == "sdfgi" else VOXEL_GI_SUN_LUX
@@ -125,20 +145,38 @@ func _add_light() -> void:
 		"area":
 			node = AreaLight3D.new()
 			node.area_range = 60.0
-	if light != "sun":
+	if not _is_sun():
 		node.position = Vector3(0, _panel_height() + POSITIONAL_LIGHT_HEIGHT_ABOVE_PANEL, 0)
 		if physical:
 			node.light_intensity_lumens = POSITIONAL_ENERGY * LUMENS_PER_ENERGY[light]
 		else:
 			node.light_energy = POSITIONAL_ENERGY
-	node.rotation_degrees = Vector3(-90, 0, 0) # Pointing straight down.
+		if gi == "sdfgi":
+			_add_ceiling(node.position.y + CEILING_HEIGHT_ABOVE_LIGHT)
+	# Pointing straight down, or for the low sun, LOW_SUN_ELEVATION below the horizon towards -Z.
+	node.rotation = Vector3(-(LOW_SUN_ELEVATION if light == "low_sun" else PI / 2.0), 0, 0)
 	node.shadow_enabled = false
 	node.light_bake_mode = bake_mode
 	add_child(node)
+	if _is_sun():
+		_sun = node
 	var color := node.light_color.srgb_to_linear()
 	if physical:
 		color *= node.get_correlated_color().srgb_to_linear()
 	_light_color_mean = (color.r + color.g + color.b) / 3.0
+
+
+func _add_ceiling(height: float) -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(40, 40)
+	plane.flip_faces = true # Faces down, towards the light.
+	var ceiling := MeshInstance3D.new()
+	ceiling.mesh = plane
+	ceiling.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+	ceiling.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ceiling.material_override = _lambert(0.0)
+	ceiling.position = Vector3(0, height, 0)
+	add_child(ceiling)
 
 
 func _add_panels() -> void:
@@ -146,6 +184,10 @@ func _add_panels() -> void:
 	match light:
 		"sun":
 			normals = { "down": Vector3.DOWN, "+x": Vector3.RIGHT, "-x": Vector3.LEFT, "+z": Vector3.BACK, "-z": Vector3.FORWARD }
+		"low_sun":
+			normals = { "down": Vector3.DOWN }
+		"gradient_sky":
+			normals = { "up": Vector3.UP, "+x": Vector3.RIGHT, "-x": Vector3.LEFT, "+z": Vector3.BACK, "-z": Vector3.FORWARD }
 		"sky":
 			normals = { "down": Vector3.DOWN, "up": Vector3.UP, "+x": Vector3.RIGHT, "-x": Vector3.LEFT, "+z": Vector3.BACK, "-z": Vector3.FORWARD }
 		_:
@@ -154,11 +196,13 @@ func _add_panels() -> void:
 		normals = { "down": Vector3.DOWN }
 
 	var ground_radiance := GROUND_ALBEDO * _light_color_mean
-	if light == "sun":
+	if _is_sun():
 		if physical:
 			ground_radiance *= (SDFGI_SUN_LUX if gi == "sdfgi" else VOXEL_GI_SUN_LUX) / PI
 		else:
 			ground_radiance *= SDFGI_SUN_ENERGY if gi == "sdfgi" else VOXEL_GI_SUN_ENERGY
+		if light == "low_sun":
+			ground_radiance *= sin(LOW_SUN_ELEVATION)
 
 	var names := normals.keys()
 	for i in names.size():
@@ -179,7 +223,11 @@ func _add_panels() -> void:
 			"sky":
 				# A unit radiance from every direction: irradiance PI, reflected radiance albedo.
 				view["expected"] = PANEL_ALBEDO
-			"sun":
+			"gradient_sky":
+				# Integrating max(0, Y) times the cosine over the hemisphere gives irradiance 2 * PI / 3
+				# facing up and 2 / 3 facing sideways.
+				view["expected"] = PANEL_ALBEDO * (2.0 / 3.0 if normal == Vector3.UP else 2.0 / (3.0 * PI))
+			"sun", "low_sun":
 				# Over an infinite plane, a panel facing down sees only ground, a vertical panel half ground.
 				view["expected"] = PANEL_ALBEDO * ground_radiance * (1.0 if normal == Vector3.DOWN else 0.5)
 			_:
@@ -189,16 +237,21 @@ func _add_panels() -> void:
 				view["factor"] = PANEL_ALBEDO
 		_views.append(view)
 
-	if light == "sun":
+	if _is_sun():
 		# Checks the readback against the analytic ground radiance.
 		var spot := Vector3(0, 0, -12) if gi == "sdfgi" else Vector3(5, 0, 5)
 		_views.append({ "name": "readback", "eye": spot + Vector3(0, 1.5, 0), "target": spot, "expected": ground_radiance, "direct": true })
-	elif light != "sky":
+	elif not _is_sky():
 		var spot := Vector3(0, 0, 0)
 		_views.append({ "name": "ground_under_panel", "eye": spot + Vector3(0, 1.5, 0), "target": spot, "direct": true })
 
 
 func measure() -> Dictionary:
+	if _sun:
+		# Light3D removes the scale from its node's transform, so set a scaled one on the rendering server,
+		# after the node has sent its own.
+		await get_tree().process_frame
+		RenderingServer.instance_set_transform(_sun.get_instance(), _sun.global_transform.scaled_local(SUN_SCALE))
 	var radiance := {}
 	# Views of direct light only come last, as they turn GI off.
 	for view in _views:
@@ -228,6 +281,13 @@ func measure() -> Dictionary:
 		ratios[view["name"]] = radiance[view["name"]] / reference
 	return ratios
 
+
+func _is_sun() -> bool:
+	return light == "sun" or light == "low_sun"
+
+
+func _is_sky() -> bool:
+	return light == "sky" or light == "gradient_sky"
 
 func _panel_height() -> float:
 	return SDFGI_PANEL_HEIGHT if gi == "sdfgi" else VOXEL_GI_PANEL_HEIGHT

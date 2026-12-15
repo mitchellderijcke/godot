@@ -7,10 +7,18 @@ extends Node
 # light they receive: the panels are not part of GI, cast no shadow and face away from the light.
 # - sun: a light pointing straight down onto a large gray ground plane, under a black sky. A panel
 #   facing down must reflect PANEL_ALBEDO * ground radiance, a vertical panel half of that.
+# - low_sun: the same with the light 45 degrees above the horizon and only the panel facing down.
 # - sky: no geometry, a uniform white sky. Every panel must reflect PANEL_ALBEDO.
+# - gradient_sky: no geometry, a sky whose radiance is the height of the view direction (zero below
+#   the horizon), so it shows whether GI samples the sky in the right direction.
 # - omni, spot, area: a positional light above a panel facing down. The ground is not uniform, so the
 #   panel is compared with the directly lit ground under it. That ratio is a fixed geometric factor, so
-#   it must be the same with and without physical light units.
+#   it must be the same with and without physical light units. A black ceiling just above the light
+#   shadows the ground if GI traces the light's shadow ray past the light.
+# The directional light's transform is scaled on the rendering server, which must not change its light.
+#
+# The directional light and sky scenarios run at every SDFGI Y scale, and the positional lights also at
+# 50 %: the Y scale changes the cell shape, so it must not change the light.
 #
 # The project uses non-physical light units. After measuring, the test runs itself again in a copy of
 # the project, in the user data folder, with physical light units enabled, then checks both.
@@ -21,31 +29,57 @@ extends Node
 
 const Scenario := preload("res://scenario.gd")
 
+const Y_SCALE_100 := Environment.SDFGI_Y_SCALE_100_PERCENT
 const SCENARIOS: Array[Array] = [
-	["sdfgi", "sun", Light3D.BAKE_DYNAMIC],
-	["sdfgi", "sky", Light3D.BAKE_DYNAMIC],
-	["sdfgi", "omni", Light3D.BAKE_DYNAMIC],
-	["sdfgi", "omni", Light3D.BAKE_STATIC],
-	["sdfgi", "spot", Light3D.BAKE_DYNAMIC],
-	["sdfgi", "spot", Light3D.BAKE_STATIC],
-	["sdfgi", "area", Light3D.BAKE_DYNAMIC],
-	["sdfgi", "area", Light3D.BAKE_STATIC],
-	["voxelgi", "sun", Light3D.BAKE_DYNAMIC],
-	["voxelgi", "omni", Light3D.BAKE_DYNAMIC],
-	["voxelgi", "spot", Light3D.BAKE_DYNAMIC],
-	["voxelgi", "area", Light3D.BAKE_DYNAMIC],
+	["sdfgi", "sun", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["sdfgi", "sun", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_75_PERCENT],
+	["sdfgi", "sun", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "low_sun", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["sdfgi", "low_sun", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_75_PERCENT],
+	["sdfgi", "low_sun", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "sky", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["sdfgi", "sky", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_75_PERCENT],
+	["sdfgi", "sky", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "gradient_sky", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["sdfgi", "gradient_sky", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_75_PERCENT],
+	["sdfgi", "gradient_sky", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "omni", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["sdfgi", "omni", Light3D.BAKE_STATIC, Y_SCALE_100],
+	["sdfgi", "spot", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["sdfgi", "spot", Light3D.BAKE_STATIC, Y_SCALE_100],
+	["sdfgi", "area", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["sdfgi", "area", Light3D.BAKE_STATIC, Y_SCALE_100],
+	["sdfgi", "omni", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "spot", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "area", Light3D.BAKE_DYNAMIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "omni", Light3D.BAKE_STATIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "spot", Light3D.BAKE_STATIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["sdfgi", "area", Light3D.BAKE_STATIC, Environment.SDFGI_Y_SCALE_50_PERCENT],
+	["voxelgi", "sun", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["voxelgi", "omni", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["voxelgi", "spot", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
+	["voxelgi", "area", Light3D.BAKE_DYNAMIC, Y_SCALE_100],
 ]
+# Scenario name suffix for each SDFGI Y scale.
+const Y_SCALE_SUFFIXES := {
+	Environment.SDFGI_Y_SCALE_100_PERCENT: "",
+	Environment.SDFGI_Y_SCALE_75_PERCENT: "_y75",
+	Environment.SDFGI_Y_SCALE_50_PERCENT: "_y50",
+}
 
-# SDFGI against the analytic values. The probes trace rays more densely around the Z axis, which
-# makes panels facing Z about 6 % darker and the others about 3 % brighter, so a single panel
-# gets a 10 % margin while opposite panels and the mean must match closely.
-const SDFGI_PANEL_TOLERANCE := 0.10
+# SDFGI against the analytic values. Probe rays are finite samples and probes are interpolated, so a
+# single panel gets a margin while opposite panels, the X and Z axes and the mean must match closely.
+const SDFGI_PANEL_TOLERANCE := 0.05
 const SDFGI_DOWN_TOLERANCE := 0.05
 const SDFGI_MEAN_TOLERANCE := 0.03
 const OPPOSITE_TOLERANCE := 0.02
 const READBACK_TOLERANCE := 0.01
 # Physical against non-physical light units: GI must scale like direct light.
 const UNITS_TOLERANCE := 0.03
+# A positional light at Y scale 50 % against 100 %. The Y scale moves the rows of probes, and a positional
+# light lights the ground unevenly, so interpolating between the probes around the panel gives a few
+# percent less at 50 % (2.8 % for the omni light, computed from the geometry).
+const Y_SCALE_TOLERANCE := 0.08
 const OPPOSITE_PANELS := [["+x", "-x"], ["+z", "-z"], ["up", "down"]]
 
 const CHILD_RESULTS_ARG := "--results="
@@ -84,7 +118,7 @@ func _ready() -> void:
 func _measure_all() -> Dictionary:
 	var results := {}
 	for spec in SCENARIOS:
-		var scenario := Scenario.new(spec[0], spec[1], spec[2])
+		var scenario := Scenario.new(spec[0], spec[1], spec[2], spec[3])
 		add_child(scenario)
 		results[_scenario_name(spec)] = await scenario.measure()
 		scenario.queue_free()
@@ -116,26 +150,52 @@ func _measure_physical() -> Dictionary:
 
 
 func _check_units(units: String, results: Dictionary) -> void:
-	var sun: Dictionary = results["sdfgi_sun"]
-	_check_near(sun["readback"], 1.0, READBACK_TOLERANCE, "%s: readback of the directly lit ground" % units)
-	_check_near(sun["down"], 1.0, SDFGI_DOWN_TOLERANCE, "%s: SDFGI sun, panel facing down" % units)
-	for panel in ["+x", "-x", "+z", "-z"]:
-		_check_near(sun[panel], 1.0, SDFGI_PANEL_TOLERANCE, "%s: SDFGI sun, panel facing %s" % [units, panel])
-	_check_opposite_panels(units, "SDFGI sun", sun)
+	for suffix in Y_SCALE_SUFFIXES.values():
+		_check_sun(units, "sdfgi_sun" + suffix, results["sdfgi_sun" + suffix])
+		_check_sun(units, "sdfgi_low_sun" + suffix, results["sdfgi_low_sun" + suffix])
+		_check_sky(units, "sdfgi_sky" + suffix, results["sdfgi_sky" + suffix])
+		_check_sky(units, "sdfgi_gradient_sky" + suffix, results["sdfgi_gradient_sky" + suffix])
+	for light in ["omni", "spot", "area"]:
+		for bake in ["", "_static"]:
+			var full_scale := "sdfgi_%s%s" % [light, bake]
+			var ratio: float = results[full_scale + "_y50"]["down"] / results[full_scale]["down"]
+			_check_near(ratio, 1.0, Y_SCALE_TOLERANCE, "%s: %s_y50, panel facing down matches Y scale 100 %%" % [units, full_scale])
 
-	var sky: Dictionary = results["sdfgi_sky"]
+
+func _check_sun(units: String, scenario: String, sun: Dictionary) -> void:
+	for panel in sun:
+		var tolerance := SDFGI_PANEL_TOLERANCE
+		if panel == "readback":
+			tolerance = READBACK_TOLERANCE
+		elif panel == "down":
+			tolerance = SDFGI_DOWN_TOLERANCE
+		_check_near(sun[panel], 1.0, tolerance, "%s: %s, panel facing %s" % [units, scenario, panel])
+	_check_symmetry(units, scenario, sun)
+
+
+func _check_sky(units: String, scenario: String, sky: Dictionary) -> void:
 	var sum := 0.0
 	for panel in sky:
-		_check_near(sky[panel], 1.0, SDFGI_PANEL_TOLERANCE, "%s: SDFGI sky, panel facing %s" % [units, panel])
+		_check_near(sky[panel], 1.0, SDFGI_PANEL_TOLERANCE, "%s: %s, panel facing %s" % [units, scenario, panel])
 		sum += sky[panel]
-	_check_near(sum / sky.size(), 1.0, SDFGI_MEAN_TOLERANCE, "%s: SDFGI sky, mean of all panels" % units)
-	_check_opposite_panels(units, "SDFGI sky", sky)
+	_check_near(sum / sky.size(), 1.0, SDFGI_MEAN_TOLERANCE, "%s: %s, mean of all panels" % [units, scenario])
+	_check_symmetry(units, scenario, sky)
 
 
-func _check_opposite_panels(units: String, scenario: String, ratios: Dictionary) -> void:
+# Opposite panels must match, and so must the axes the scene treats alike: X and Z always, and Y as
+# well when both up and down panels see the same light.
+func _check_symmetry(units: String, scenario: String, ratios: Dictionary) -> void:
 	for pair in OPPOSITE_PANELS:
 		if ratios.has(pair[0]) and ratios.has(pair[1]):
 			_check_near(ratios[pair[0]] / ratios[pair[1]], 1.0, OPPOSITE_TOLERANCE, "%s: %s, panels facing %s and %s match" % [units, scenario, pair[0], pair[1]])
+	if ratios.has("+x") and ratios.has("+z"):
+		var x: float = ratios["+x"] + ratios["-x"]
+		var z: float = ratios["+z"] + ratios["-z"]
+		_check_near(x / z, 1.0, OPPOSITE_TOLERANCE, "%s: %s, panels facing X and Z match" % [units, scenario])
+	if ratios.has("up") and ratios.has("down") and ratios.has("+x"):
+		var y: float = ratios["up"] + ratios["down"]
+		var x: float = ratios["+x"] + ratios["-x"]
+		_check_near(y / x, 1.0, OPPOSITE_TOLERANCE, "%s: %s, panels facing Y and X match" % [units, scenario])
 
 
 func _check_physical_matches(non_physical: Dictionary, physical: Dictionary) -> void:
@@ -170,4 +230,4 @@ static func _scenario_name(spec: Array) -> String:
 	var name := "%s_%s" % [spec[0], spec[1]]
 	if spec[2] == Light3D.BAKE_STATIC:
 		name += "_static"
-	return name
+	return name + Y_SCALE_SUFFIXES[spec[3]]
