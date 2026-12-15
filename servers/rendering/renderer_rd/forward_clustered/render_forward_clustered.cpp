@@ -1047,10 +1047,10 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					flags |= INSTANCE_DATA_FLAG_USE_GI_BUFFERS;
 				}
 
-				if (inst->voxel_gi_instances[0].is_valid()) {
-					uint32_t probe0_index = 0xFFFF;
-					uint32_t probe1_index = 0xFFFF;
+				uint32_t probe0_index = 0xFFFF;
+				uint32_t probe1_index = 0xFFFF;
 
+				if (inst->voxel_gi_instances[0].is_valid()) {
 					for (uint32_t j = 0; j < scene_state.voxelgis_used; j++) {
 						if (scene_state.voxelgi_ids[j] == inst->voxel_gi_instances[0]) {
 							probe0_index = j;
@@ -1063,7 +1063,11 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 						//0 must always exist if a probe exists
 						SWAP(probe0_index, probe1_index);
 					}
+				}
 
+				// The instance is paired with every VoxelGI it overlaps, but only the ones this view
+				// culled in are bound. Without a bound one, shade it as if it had no VoxelGI.
+				if (probe0_index != 0xFFFF) {
 					inst->gi_offset_cache = probe0_index | (probe1_index << 16);
 					flags |= INSTANCE_DATA_FLAG_USE_VOXEL_GI;
 					uses_gi = true;
@@ -4591,7 +4595,7 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
 	ginstance->can_sdfgi = false;
 
 	if (!RendererRD::LightStorage::get_singleton()->lightmap_instance_is_valid(ginstance->lightmap_instance)) {
-		if (ginstance->voxel_gi_instances[0].is_null() && (ginstance->data->use_baked_light || ginstance->data->use_dynamic_gi)) {
+		if (ginstance->data->use_baked_light || ginstance->data->use_dynamic_gi) {
 			ginstance->can_sdfgi = true;
 		}
 	}
